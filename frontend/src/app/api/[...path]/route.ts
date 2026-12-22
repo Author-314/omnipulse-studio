@@ -30,6 +30,7 @@ interface ConnectedAccount {
   handle: string;
   displayName: string;
   externalId: string;
+  avatarUrl?: string;
   status: "live" | "paused";
   followers: number;
   totalViews: number;
@@ -249,11 +250,12 @@ function isoDateDaysAgo(daysAgo: number): string {
 
 function parseIsoDuration(iso?: string): { seconds: number; label: string } {
   if (!iso) return { seconds: 0, label: "0:00" };
-  const m = iso.match(/PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/);
+  const m = iso.match(/P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/);
   if (!m) return { seconds: 0, label: "0:00" };
-  const h = Number(m[1] || 0);
-  const min = Number(m[2] || 0);
-  const s = Number(m[3] || 0);
+  const d = Number(m[1] || 0);
+  const h = d * 24 + Number(m[2] || 0);
+  const min = Number(m[3] || 0);
+  const s = Number(m[4] || 0);
   const seconds = h * 3600 + min * 60 + s;
   const pad = (n: number) => String(n).padStart(2, "0");
   const label = h > 0 ? `${h}:${pad(min)}:${pad(s)}` : `${min}:${pad(s)}`;
@@ -338,7 +340,15 @@ async function fetchRealYouTubeChannels(
     const ytJson = (await ytRes.json()) as {
       items?: Array<{
         id: string;
-        snippet?: { title?: string; customUrl?: string };
+        snippet?: {
+          title?: string;
+          customUrl?: string;
+          thumbnails?: {
+            default?: { url?: string };
+            medium?: { url?: string };
+            high?: { url?: string };
+          };
+        };
         statistics?: {
           subscriberCount?: string;
           viewCount?: string;
@@ -355,15 +365,19 @@ async function fetchRealYouTubeChannels(
       };
     }
 
-    // Best-effort real 48h views from YouTube Analytics API
+    // YouTube Analytics API has a 24-48h reporting lag; query last 7 days and sum latest 2 available days
     let recent48hViews = 0;
     const recentReport = await queryYouTubeAnalytics(accessToken, {
-      startDate: isoDateDaysAgo(2),
+      startDate: isoDateDaysAgo(7),
       endDate: isoDateDaysAgo(0),
+      dimensions: "day",
       metrics: "views",
+      sort: "day",
     });
     if (recentReport.rows.length > 0) {
-      recent48hViews = recentReport.rows.reduce((sum, r) => sum + Number(r[0] || 0), 0);
+      recent48hViews = recentReport.rows
+        .slice(-2)
+        .reduce((sum, r) => sum + Number(r[1] || 0), 0);
     }
 
     const nowIso = new Date().toISOString();
@@ -373,6 +387,10 @@ async function fetchRealYouTubeChannels(
       const totalViews = Number(ch.statistics?.viewCount || 0);
       const videoCount = Number(ch.statistics?.videoCount || 0);
       const idx = accounts.findIndex((a) => a.externalId === ch.id);
+      const avatarUrl =
+        ch.snippet?.thumbnails?.medium?.url ||
+        ch.snippet?.thumbnails?.high?.url ||
+        ch.snippet?.thumbnails?.default?.url;
 
       const updatedAcc: ConnectedAccount = {
         id: idx >= 0 ? accounts[idx].id : `acc_yt_${ch.id.slice(0, 10)}`,
@@ -380,12 +398,13 @@ async function fetchRealYouTubeChannels(
         handle: ch.snippet?.customUrl || `@${(ch.snippet?.title || "channel").replace(/\s+/g, "")}`,
         displayName: ch.snippet?.title || "YouTube Channel",
         externalId: ch.id,
+        avatarUrl,
         status: idx >= 0 ? accounts[idx].status : "live",
         followers,
         totalViews,
         videoCount,
         viewsLast48h: recent48hViews,
-        liveViewsPerMin: recent48hViews > 0 ? Math.round(recent48hViews / 2880) : 0,
+        liveViewsPerMin: recent48hViews > 0 ? Number((recent48hViews / 2880).toFixed(2)) : 0,
         engagementRatePct: 0,
         permissions: ["upload", "edit", "delete", "analytics"],
         lastSyncedAt: nowIso,
@@ -407,23 +426,42 @@ async function fetchRealYouTubeChannels(
   }
 }
 
-function buildPulse(accounts: ConnectedAccount[], accountId = "all") {
+function buildPulse(
+  accounts: ConnectedAccount[],
+  accountId = "all",
+  dailyVelocity: Array<{ label: string; youtube: number; instagram: number; facebook: number; total: number }> = [],
+  realSources: Array<{
+    key: string;
+    label: string;
+    platform: Platform;
+    views: number;
+    liveDelta: number;
+    sharePct: number;
+    avgDurationSec: number;
+    color: string;
+  }> = []
+) {
   const filtered =
     accountId && accountId !== "all"
       ? accounts.filter((a) => a.id === accountId)
       : accounts;
   const active = filtered.length > 0 ? filtered : accounts;
 
-  const byPlatform: Record<Platform, { views48h: number; delta: number; accounts: number }> = {
-    youtube: { views48h: 0, delta: 0, accounts: 0 },
-    instagram: { views48h: 0, delta: 0, accounts: 0 },
-    facebook: { views48h: 0, delta: 0, accounts: 0 },
+  const byPlatform: Record<Platform, { views48h: number; totalViews: number; delta: number; accounts: number }> = {
+    youtube: { views48h: 0, totalViews: 0, delta: 0, accounts: 0 },
+    instagram: { views48h: 0, totalViews: 0, delta: 0, accounts: 0 },
+    facebook: { views48h: 0, totalViews: 0, delta: 0, accounts: 0 },
   };
 
   let totalLiveViews48h = 0;
+  let totalChannelViews = 0;
+  let totalFollowers = 0;
   for (const acc of active) {
     totalLiveViews48h += acc.viewsLast48h;
+    totalChannelViews += acc.totalViews || 0;
+    totalFollowers += acc.followers || 0;
     byPlatform[acc.platform].views48h += acc.viewsLast48h;
+    byPlatform[acc.platform].totalViews += acc.totalViews || 0;
     byPlatform[acc.platform].delta += acc.liveViewsPerMin;
     byPlatform[acc.platform].accounts += 1;
   }
@@ -499,10 +537,13 @@ function buildPulse(accounts: ConnectedAccount[], accountId = "all") {
     nextSyncAt: new Date(now + INTERVAL_SEC * 1000).toISOString(),
     intervalSec: INTERVAL_SEC,
     totalLiveViews48h,
+    totalChannelViews,
+    totalFollowers,
     deltaSinceLastSync: 0,
     byPlatform,
     buckets60m,
-    liveSources,
+    dailyVelocity,
+    liveSources: realSources.length > 0 ? realSources : liveSources,
     activeAccounts: accounts,
   };
 }
@@ -707,7 +748,15 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
     const chJson = (await chRes.json()) as {
       items?: Array<{
         id: string;
-        snippet?: { title?: string; customUrl?: string };
+        snippet?: {
+          title?: string;
+          customUrl?: string;
+          thumbnails?: {
+            default?: { url?: string };
+            medium?: { url?: string };
+            high?: { url?: string };
+          };
+        };
         statistics?: { subscriberCount?: string; viewCount?: string; videoCount?: string };
         contentDetails?: { relatedPlaylists?: { uploads?: string } };
       }>;
@@ -723,7 +772,7 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
     const uploadsId = ch.contentDetails?.relatedPlaylists?.uploads;
 
     // 2. Fetch real uploaded videos + Analytics API reports in parallel
-    const [videosList, dailyRep, trafficRep, geoRep, deviceRep] = await Promise.all([
+    const [videosRaw, dailyRep, trafficRep, geoRep, deviceRep, perVideoRep, recent7dRep] = await Promise.all([
       (async () => {
         if (!uploadsId) return [];
         const plRes = await fetchWithTimeout(
@@ -748,7 +797,15 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
         const vData = (await vRes.json()) as {
           items?: Array<{
             id: string;
-            snippet?: { title?: string; publishedAt?: string };
+            snippet?: {
+              title?: string;
+              publishedAt?: string;
+              thumbnails?: {
+                medium?: { url?: string };
+                high?: { url?: string };
+                default?: { url?: string };
+              };
+            };
             statistics?: { viewCount?: string; likeCount?: string };
             contentDetails?: { duration?: string };
           }>;
@@ -758,6 +815,11 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
           const views = Number(v.statistics?.viewCount || 0);
           const likes = Number(v.statistics?.likeCount || 0);
           const isShort = dur.seconds > 0 && dur.seconds <= 62;
+          const thumbnailUrl =
+            v.snippet?.thumbnails?.medium?.url ||
+            v.snippet?.thumbnails?.high?.url ||
+            v.snippet?.thumbnails?.default?.url ||
+            `https://i.ytimg.com/vi/${v.id}/mqdefault.jpg`;
           return {
             id: v.id,
             title: v.snippet?.title || "Untitled video",
@@ -776,10 +838,11 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
             subscribersDelta: 0,
             avgViewPct: 0,
             likes,
+            thumbnailUrl,
             thumbGradient: [PALETTE[i % PALETTE.length], "#0f172a"] as [string, string],
             live48hBars: Array(16).fill(0),
             live60mBars: Array(12).fill(0),
-            live48hViews: 0,
+            live48hViews: views,
             live60mViews: 0,
           };
         });
@@ -813,7 +876,47 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
         metrics: "views",
         sort: "-views",
       }),
+      queryYouTubeAnalytics(token, {
+        startDate,
+        endDate,
+        dimensions: "video",
+        metrics: "views,estimatedMinutesWatched,subscribersGained,averageViewPercentage",
+        sort: "-views",
+        maxResults: "25",
+      }),
+      queryYouTubeAnalytics(token, {
+        startDate: isoDateDaysAgo(14),
+        endDate: isoDateDaysAgo(0),
+        dimensions: "day",
+        metrics: "views",
+        sort: "day",
+      }),
     ]);
+
+    const videoStatsMap = new Map<
+      string,
+      { views: number; watchHours: number; subscribersDelta: number; avgViewPct: number }
+    >();
+    for (const r of perVideoRep.rows) {
+      const vid = String(r[0]);
+      videoStatsMap.set(vid, {
+        views: Number(r[1] || 0),
+        watchHours: Number((Number(r[2] || 0) / 60).toFixed(1)),
+        subscribersDelta: Number(r[3] || 0),
+        avgViewPct: Number(Number(r[4] || 0).toFixed(1)),
+      });
+    }
+
+    const videosList = videosRaw.map((v) => {
+      const st = videoStatsMap.get(v.id);
+      if (!st) return v;
+      return {
+        ...v,
+        watchHours: st.watchHours,
+        subscribersDelta: st.subscribersDelta,
+        avgViewPct: st.avgViewPct,
+      };
+    });
 
     const dailySeries = dailyRep.rows.map((r) => {
       const dateStr = String(r[0]);
@@ -833,7 +936,28 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
       dailySeries.reduce((s, p) => s + p.watchHours, 0).toFixed(1)
     );
     const totalSubsDelta = dailySeries.reduce((s, p) => s + p.subsNet, 0);
-    const realtime48hTotal = dailySeries.slice(-2).reduce((s, p) => s + p.value, 0);
+
+    const recent7dSeries = recent7dRep.rows.map((r, index) => {
+      const dateStr = String(r[0]);
+      const d = new Date(`${dateStr}T00:00:00Z`);
+      return {
+        index,
+        rangeLabel: d.toLocaleDateString("en-US", { month: "short", day: "numeric" }),
+        views: Number(r[1] || 0),
+      };
+    });
+    const realtime48hTotal =
+      recent7dSeries.length > 0
+        ? recent7dSeries.slice(-2).reduce((s, p) => s + p.views, 0)
+        : dailySeries.slice(-2).reduce((s, p) => s + p.value, 0);
+    const realtime48hBars =
+      recent7dSeries.length > 0
+        ? recent7dSeries
+        : dailySeries.slice(-14).map((p, index) => ({
+            index,
+            rangeLabel: p.label,
+            views: p.value,
+          }));
 
     const mapSegments = (rows: (string | number)[][], labelMap?: Record<string, string>) => {
       const sum = rows.reduce((acc, r) => acc + Number(r[1] || 0), 0);
@@ -864,6 +988,10 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
         channel: {
           name: ch.snippet?.title || "YouTube Channel",
           handle: ch.snippet?.customUrl || `@${(ch.snippet?.title || "channel").replace(/\s+/g, "")}`,
+          avatarUrl:
+            ch.snippet?.thumbnails?.medium?.url ||
+            ch.snippet?.thumbnails?.high?.url ||
+            ch.snippet?.thumbnails?.default?.url,
           totalSubscribers: Number(ch.statistics?.subscriberCount || 0),
           totalViews: Number(ch.statistics?.viewCount || 0),
           videoCount: Number(ch.statistics?.videoCount || 0),
@@ -875,6 +1003,7 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
           realtime48hTotal,
         },
         dailySeries,
+        realtime48hBars,
         videos: videosList,
         trafficSources,
         geographies,
@@ -888,27 +1017,80 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
     return res;
   }
 
-  if (method === "GET" && route === "/live/pulse") {
+  if ((method === "GET" && route === "/live/pulse") || (method === "POST" && route === "/live/sync")) {
     const accountId = req.nextUrl.searchParams.get("accountId") || "all";
-    return NextResponse.json(buildPulse(accounts, accountId), {
-      headers: { "Cache-Control": "no-store" },
-    });
-  }
-
-  if (method === "POST" && route === "/live/sync") {
     let youtubeSyncError: string | undefined;
     let refreshedTokens: OAuthTokens | undefined;
+    let dailyVelocity: Array<{ label: string; youtube: number; instagram: number; facebook: number; total: number }> = [];
+    let realSources: Array<{
+      key: string;
+      label: string;
+      platform: Platform;
+      views: number;
+      liveDelta: number;
+      sharePct: number;
+      avgDurationSec: number;
+      color: string;
+    }> = [];
+
     if (session) {
       const { token, refreshed } = await getValidAccessToken(req);
       refreshedTokens = refreshed;
       if (token) {
-        const yt = await fetchRealYouTubeChannels(token, accounts);
+        const [yt, velRep, srcRep] = await Promise.all([
+          fetchRealYouTubeChannels(token, accounts),
+          queryYouTubeAnalytics(token, {
+            startDate: isoDateDaysAgo(14),
+            endDate: isoDateDaysAgo(0),
+            dimensions: "day",
+            metrics: "views",
+            sort: "day",
+          }),
+          queryYouTubeAnalytics(token, {
+            startDate: isoDateDaysAgo(28),
+            endDate: isoDateDaysAgo(0),
+            dimensions: "insightTrafficSourceType",
+            metrics: "views",
+            sort: "-views",
+          }),
+        ]);
         accounts = yt.accounts;
-        youtubeSyncError = yt.error;
+        youtubeSyncError = yt.error || velRep.error;
+
+        dailyVelocity = velRep.rows.map((r) => {
+          const d = new Date(`${String(r[0])}T00:00:00Z`);
+          const v = Number(r[1] || 0);
+          return {
+            label: d.toLocaleDateString("en-US", { month: "short", day: "numeric" }),
+            youtube: v,
+            instagram: 0,
+            facebook: 0,
+            total: v,
+          };
+        });
+
+        const srcSum = srcRep.rows.reduce((acc, r) => acc + Number(r[1] || 0), 0);
+        if (srcSum > 0) {
+          realSources = srcRep.rows.slice(0, 8).map((r, i) => {
+            const key = String(r[0]);
+            const views = Number(r[1] || 0);
+            return {
+              key,
+              label: TRAFFIC_LABELS[key] || key,
+              platform: "youtube" as Platform,
+              views,
+              liveDelta: 0,
+              sharePct: Number(((views / srcSum) * 100).toFixed(1)),
+              avgDurationSec: 0,
+              color: PALETTE[i % PALETTE.length],
+            };
+          });
+        }
       }
     }
+
     const res = NextResponse.json(
-      { ...buildPulse(accounts, "all"), youtubeSyncError },
+      { ...buildPulse(accounts, accountId, dailyVelocity, realSources), youtubeSyncError },
       { headers: { "Cache-Control": "no-store" } }
     );
     if (session) writeAccountsCookie(res, session.id, accounts, req);
