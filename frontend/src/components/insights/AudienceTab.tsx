@@ -54,8 +54,8 @@ export function AudienceTab({
           <div className="studio-card p-5 space-y-3">
             <div className="flex items-start justify-between">
               <div>
-                <div className="text-sm font-medium text-neutral-300">Monthly audience</div>
-                <div className="text-2xl font-bold tabular-nums mt-1">{fmtCompact(a.monthlyAudienceTotal)}</div>
+                <div className="text-sm font-medium text-slate-300">Monthly audience</div>
+                <div className="text-2xl font-bold font-mono-num mt-1">{fmtCompact(a.monthlyAudienceTotal)}</div>
               </div>
               <ProcessingClockHint days={2} />
             </div>
@@ -64,9 +64,9 @@ export function AudienceTab({
 
           <div className="studio-card p-5 space-y-3">
             <div>
-              <div className="text-sm font-medium text-neutral-300">Subscribers</div>
+              <div className="text-sm font-medium text-slate-300">Subscribers</div>
               <div className="flex items-baseline gap-2.5 mt-1">
-                <span className="text-2xl font-bold tabular-nums">
+                <span className="text-2xl font-bold font-mono-num">
                   {a.subscribersDelta.value >= 0 ? "+" : ""}
                   {fmtCompact(a.subscribersDelta.value)}
                 </span>
@@ -92,15 +92,15 @@ export function AudienceTab({
           <div className="studio-card p-5 space-y-4">
             <div>
               <div className="font-semibold text-sm">Audience by watch behavior</div>
-              <div className="text-xs text-neutral-400">Monthly audience</div>
+              <div className="text-xs text-slate-400">Monthly audience</div>
             </div>
-            <ProportionBar items={a.watchBehavior} />
+            {a.watchBehavior.length ? <ProportionBar items={a.watchBehavior} /> : <EmptyState />}
           </div>
 
           <div className="studio-card p-5 space-y-3">
             <div>
               <div className="font-semibold text-sm">Popular with different audiences</div>
-              <div className="text-xs text-neutral-400">Views • Last 28 days</div>
+              <div className="text-xs text-slate-400">Views • {data.rangeLabel}</div>
             </div>
             <div className="flex gap-1.5">
               {(["new", "casual", "regular"] as AudienceBehaviorFilter[]).map((k) => (
@@ -109,31 +109,49 @@ export function AudienceTab({
                   type="button"
                   onClick={() => setBehaviorFilter(k)}
                   className={`px-3 py-1 rounded-full text-xs capitalize font-medium ${
-                    behaviorFilter === k ? "bg-white text-black" : "bg-[#2a2a2a] text-neutral-300 hover:bg-[#353535]"
+                    behaviorFilter === k ? "bg-white text-black" : "bg-white/[0.06] text-slate-300 hover:bg-white/[0.12]"
                   }`}
                 >
                   {k}
                 </button>
               ))}
             </div>
-            <div className="space-y-2">
-              {a.popularByBehavior[behaviorFilter].map((v) => (
-                <div key={v.id} className="flex items-center gap-2.5 text-xs">
-                  <div
-                    className="h-7 w-12 rounded shrink-0"
-                    style={{ background: `linear-gradient(135deg, ${v.thumbGradient[0]}, ${v.thumbGradient[1]})` }}
-                  />
-                  <span className="flex-1 truncate text-neutral-200">{v.title}</span>
-                  <span className="tabular-nums text-neutral-300">{fmtCompact(v.views)}</span>
-                </div>
-              ))}
-            </div>
+            {a.popularByBehavior[behaviorFilter].length > 0 ? (
+              <div className="space-y-2">
+                {a.popularByBehavior[behaviorFilter].map((v) => (
+                  <div key={v.id} className="flex items-center gap-2.5 text-xs">
+                    <div
+                      className="h-8 w-14 rounded shrink-0 relative overflow-hidden ring-1 ring-white/10"
+                      style={{ background: `linear-gradient(135deg, ${v.thumbGradient[0]}, ${v.thumbGradient[1]})` }}
+                    >
+                      {v.thumbnailUrl && (
+                        <img
+                          src={v.thumbnailUrl}
+                          alt={v.title}
+                          referrerPolicy="no-referrer"
+                          className="h-full w-full object-cover"
+                        />
+                      )}
+                      {v.durationLabel && v.durationLabel !== "0:00" && (
+                        <span className="absolute bottom-0.5 right-0.5 px-1 rounded bg-black/80 text-[8px] font-mono-num text-white">
+                          {v.durationLabel}
+                        </span>
+                      )}
+                    </div>
+                    <span className="flex-1 truncate text-slate-200">{v.title}</span>
+                    <span className="font-mono-num text-slate-300">{fmtCompact(v.views)}</span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <EmptyState />
+            )}
           </div>
 
           <div className="studio-card p-5 space-y-3">
             <div>
               <div className="font-semibold text-sm">Videos growing your audience</div>
-              <div className="text-xs text-neutral-400">New viewers who returned • Last 90 days</div>
+              <div className="text-xs text-slate-400">New viewers who returned • Last 90 days</div>
             </div>
             {a.growingAudienceEnoughData ? <div /> : <EmptyState />}
           </div>
@@ -141,9 +159,9 @@ export function AudienceTab({
           <div className="studio-card p-5 space-y-4">
             <div>
               <div className="font-semibold text-sm">Top subtitle/CC languages</div>
-              <div className="text-xs text-neutral-400">Views • Last 28 days</div>
+              <div className="text-xs text-slate-400">Views • {data.rangeLabel}</div>
             </div>
-            <ProportionBar items={a.subtitleLanguages} mode="rows" />
+            {a.subtitleLanguages.length ? <ProportionBar items={a.subtitleLanguages} mode="rows" /> : <EmptyState />}
           </div>
 
           {/* 7x24 Heatmap */}
@@ -151,16 +169,16 @@ export function AudienceTab({
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div>
                 <div className="font-semibold text-sm">When your viewers are on YouTube</div>
-                <div className="text-xs text-neutral-400">
+                <div className="text-xs text-slate-400">
                   Your local time ({data.channel.timezone}) • Last 28 days
                 </div>
               </div>
-              {hoveredCell && <span className="text-xs text-[#b8b6ff] font-medium">{hoveredCell}</span>}
+              {hoveredCell && <span className="text-xs text-[#c4b5fd] font-medium">{hoveredCell}</span>}
             </div>
 
             <div className="overflow-x-auto">
               <div className="min-w-[420px]">
-                <div className="grid grid-cols-[44px_repeat(7,1fr)] gap-1 text-[11px] text-neutral-400 mb-1.5 text-center">
+                <div className="grid grid-cols-[44px_repeat(7,1fr)] gap-1 text-[11px] text-slate-400 mb-1.5 text-center">
                   <span />
                   {DAYS.map((d) => (
                     <span key={d}>{d}</span>
@@ -169,7 +187,7 @@ export function AudienceTab({
                 <div className="space-y-[3px]">
                   {[0, 3, 6, 9, 12, 15, 18, 21].map((baseHour) => (
                     <div key={baseHour} className="grid grid-cols-[44px_repeat(7,1fr)] gap-1 items-center">
-                      <span className="text-[10px] text-neutral-400 tabular-nums">{formatHour(baseHour)}</span>
+                      <span className="text-[10px] text-slate-400 font-mono-num">{formatHour(baseHour)}</span>
                       {DAYS.map((dayName, dayIdx) => {
                         const cell = a.activeHoursHeatmap.find((c) => c.day === dayIdx && c.hour === baseHour);
                         const level = cell?.level ?? 0;
@@ -184,7 +202,7 @@ export function AudienceTab({
                             onFocus={() => setHoveredCell(label)}
                             onMouseLeave={() => setHoveredCell(null)}
                             className="h-4 rounded-[3px] transition-transform hover:scale-105"
-                            style={{ background: `rgba(126, 123, 246, ${LEVEL_OPACITY[level]})` }}
+                            style={{ background: `rgba(124, 109, 246, ${LEVEL_OPACITY[level]})` }}
                           />
                         );
                       })}
@@ -194,7 +212,7 @@ export function AudienceTab({
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/10 text-[11px] text-neutral-400">
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/10 text-[11px] text-slate-400">
               <div className="flex items-center gap-1.5">
                 <span>Very few</span>
                 {LEVEL_OPACITY.map((op, i) => (
@@ -202,7 +220,7 @@ export function AudienceTab({
                     key={i}
                     title={LEVEL_LABELS[i]}
                     className="h-2.5 w-4 rounded-[2px]"
-                    style={{ background: `rgba(126, 123, 246, ${op})` }}
+                    style={{ background: `rgba(124, 109, 246, ${op})` }}
                   />
                 ))}
                 <span>Most</span>
@@ -223,7 +241,7 @@ export function AudienceTab({
           <div className="studio-card p-5 space-y-3">
             <div>
               <div className="font-semibold text-sm">Subscribers with notifications</div>
-              <div className="text-xs text-neutral-400">Channel notifications</div>
+              <div className="text-xs text-slate-400">Channel notifications</div>
             </div>
             {a.notificationsEnoughData ? <div /> : <EmptyState />}
           </div>
@@ -232,20 +250,20 @@ export function AudienceTab({
             <div className="flex items-start justify-between">
               <div>
                 <div className="font-semibold text-sm">Device type</div>
-                <div className="text-xs text-neutral-400">Watch time (hours) • Last 28 days</div>
+                <div className="text-xs text-slate-400">Views • {data.rangeLabel}</div>
               </div>
               <ProcessingClockHint days={2} />
             </div>
             <span className="inline-block px-3 py-1 rounded-full bg-white text-black text-[11px] font-medium">All</span>
-            <ProportionBar items={a.deviceTypes} />
+            {a.deviceTypes.length ? <ProportionBar items={a.deviceTypes} /> : <EmptyState />}
           </div>
 
           <div className="studio-card p-5 space-y-4">
             <div>
               <div className="font-semibold text-sm">Watch time from subscribers</div>
-              <div className="text-xs text-neutral-400">Watch time (hours) • Last 28 days</div>
+              <div className="text-xs text-slate-400">Watch time (hours) • {data.rangeLabel}</div>
             </div>
-            <ProportionBar items={a.watchTimeFromSubscribers} />
+            {a.watchTimeFromSubscribers.length ? <ProportionBar items={a.watchTimeFromSubscribers} /> : <EmptyState />}
           </div>
         </div>
       </section>
@@ -261,16 +279,16 @@ export function AudienceTab({
           >
             <div>
               <div className="font-semibold text-sm">Top geographies</div>
-              <div className="text-xs text-neutral-400">Views • Last 28 days</div>
+              <div className="text-xs text-slate-400">Views • {data.rangeLabel}</div>
             </div>
             <span className="inline-block px-3 py-1 rounded-full bg-white text-black text-[11px] font-medium">All</span>
-            <ProportionBar items={a.geographies} mode="rows" />
+            {a.geographies.length ? <ProportionBar items={a.geographies} mode="rows" /> : <EmptyState />}
           </button>
 
           <div className="studio-card p-5 space-y-4">
             <div>
               <div className="font-semibold text-sm">Age</div>
-              <div className="text-xs text-neutral-400">Views • Last 28 days</div>
+              <div className="text-xs text-slate-400">Views • {data.rangeLabel}</div>
             </div>
             <div className="flex gap-1.5">
               {(["all", "shorts"] as const).map((k) => (
@@ -279,20 +297,24 @@ export function AudienceTab({
                   type="button"
                   onClick={() => setAgeFormat(k)}
                   className={`px-3 py-1 rounded-full text-[11px] capitalize font-medium ${
-                    ageFormat === k ? "bg-white text-black" : "bg-[#2a2a2a] text-neutral-300"
+                    ageFormat === k ? "bg-white text-black" : "bg-white/[0.06] text-slate-300"
                   }`}
                 >
                   {k}
                 </button>
               ))}
             </div>
-            <ProportionBar items={a.ageBrackets[ageFormat]} mode="rows" />
+            {a.ageBrackets[ageFormat].length ? (
+              <ProportionBar items={a.ageBrackets[ageFormat]} mode="rows" />
+            ) : (
+              <EmptyState />
+            )}
           </div>
 
           <div className="studio-card p-5 space-y-4">
             <div>
               <div className="font-semibold text-sm">Gender</div>
-              <div className="text-xs text-neutral-400">Views • Last 28 days</div>
+              <div className="text-xs text-slate-400">Views • {data.rangeLabel}</div>
             </div>
             <div className="flex gap-1.5">
               {(["all", "shorts"] as const).map((k) => (
@@ -301,35 +323,18 @@ export function AudienceTab({
                   type="button"
                   onClick={() => setGenderFormat(k)}
                   className={`px-3 py-1 rounded-full text-[11px] capitalize font-medium ${
-                    genderFormat === k ? "bg-white text-black" : "bg-[#2a2a2a] text-neutral-300"
+                    genderFormat === k ? "bg-white text-black" : "bg-white/[0.06] text-slate-300"
                   }`}
                 >
                   {k}
                 </button>
               ))}
             </div>
-            <ProportionBar items={a.genderSplit[genderFormat]} />
-          </div>
-        </div>
-      </section>
-
-      {/* Watch behavior on other channels */}
-      <section className="space-y-4">
-        <h2 className="text-lg font-semibold">Watch behavior on other channels</h2>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div className="studio-card p-5 space-y-3">
-            <div>
-              <div className="font-semibold text-sm">Channels your audience watches</div>
-              <div className="text-xs text-neutral-400">Last 28 days</div>
-            </div>
-            {a.channelsAudienceWatchesEnoughData ? <div /> : <EmptyState />}
-          </div>
-          <div className="studio-card p-5 space-y-3">
-            <div>
-              <div className="font-semibold text-sm">What your audience watches</div>
-              <div className="text-xs text-neutral-400">Last 7 days</div>
-            </div>
-            {a.whatAudienceWatchesEnoughData ? <div /> : <EmptyState />}
+            {a.genderSplit[genderFormat].length ? (
+              <ProportionBar items={a.genderSplit[genderFormat]} />
+            ) : (
+              <EmptyState />
+            )}
           </div>
         </div>
       </section>

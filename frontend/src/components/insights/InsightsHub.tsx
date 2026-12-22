@@ -9,6 +9,7 @@ import { defaultInsightsAdapter } from "@/lib/insights/adapter";
 import type {
   AdvancedReportId,
   DateRangePreset,
+  HourlyBar,
   InsightsDataBundle,
   InsightsTabKey,
   SegmentItem,
@@ -31,6 +32,7 @@ interface LiveYouTubeInsightsResponse {
   channel?: {
     name: string;
     handle: string;
+    avatarUrl?: string;
     totalSubscribers: number;
     totalViews: number;
     videoCount: number;
@@ -49,6 +51,7 @@ interface LiveYouTubeInsightsResponse {
     subsNet: number;
     likes: number;
   }>;
+  realtime48hBars?: HourlyBar[];
   videos?: VideoSummaryItem[];
   trafficSources?: SegmentItem[];
   geographies?: SegmentItem[];
@@ -89,6 +92,7 @@ export function InsightsHub({ activeTab }: { activeTab: InsightsTabKey }) {
     const videos = liveRes.videos || [];
     const sortedVideos = [...videos].sort((a, b) => b.views - a.views);
     const shorts = sortedVideos.filter((v) => v.format === "short");
+    const longVideos = sortedVideos.filter((v) => v.format === "video");
     const daily = liveRes.dailySeries || [];
     const viewsSeries =
       daily.length > 0
@@ -96,8 +100,8 @@ export function InsightsHub({ activeTab }: { activeTab: InsightsTabKey }) {
             date: d.date,
             label: d.label,
             value: d.value,
-            shorts: 0,
-            videos: d.value,
+            shorts: shorts.length > 0 && longVideos.length === 0 ? d.value : 0,
+            videos: longVideos.length > 0 || shorts.length === 0 ? d.value : 0,
             posts: 0,
           }))
         : base.overview.viewsSeries;
@@ -107,10 +111,26 @@ export function InsightsHub({ activeTab }: { activeTab: InsightsTabKey }) {
         ? daily.map((d) => ({ date: d.date, label: d.label, value: d.subsNet }))
         : base.audience.subscribersSeries;
 
+    const totalSubsCurrent = liveRes.channel.totalSubscribers;
+    let runningSubDelta = daily.reduce((s, d) => s + d.subsNet, 0);
+    const subscriberGrowthSeries =
+      daily.length > 0
+        ? daily.map((d) => {
+            const val = Math.max(0, totalSubsCurrent - runningSubDelta);
+            runningSubDelta -= d.subsNet;
+            return { date: d.date, label: d.label, value: val };
+          })
+        : base.advanced.subscriberGrowth28d;
+
     const totalViewsRange = liveRes.totals?.views ?? 0;
     const totalWatchHours = liveRes.totals?.watchTimeHours ?? 0;
     const totalSubsDelta = liveRes.totals?.subscribersDelta ?? 0;
     const realtime48h = liveRes.totals?.realtime48hTotal ?? 0;
+    const realtime48hBars =
+      liveRes.realtime48hBars && liveRes.realtime48hBars.length > 0
+        ? liveRes.realtime48hBars
+        : base.overview.realtime48hBars;
+
     const initials = liveRes.channel.name
       .split(" ")
       .map((w) => w[0])
@@ -120,6 +140,22 @@ export function InsightsHub({ activeTab }: { activeTab: InsightsTabKey }) {
 
     const topGeo = liveRes.geographies?.[0];
 
+    const videoRows = sortedVideos.map((v) => ({
+      id: v.id,
+      label: v.title,
+      durationLabel: v.durationLabel,
+      publishDate: v.publishedAt,
+      thumbnailUrl: v.thumbnailUrl,
+      thumbGradient: v.thumbGradient,
+      views: v.views,
+      watchHours: v.watchHours,
+      subscribers: v.subscribersDelta,
+      impressions: 0,
+      ctrPct: 0,
+      live48hViews: v.live48hViews || v.views,
+      live60mViews: v.live60mViews || 0,
+    }));
+
     return {
       ...base,
       channel: {
@@ -127,6 +163,7 @@ export function InsightsHub({ activeTab }: { activeTab: InsightsTabKey }) {
         name: liveRes.channel.name,
         handle: liveRes.channel.handle,
         avatarInitials: initials || "YT",
+        avatarUrl: liveRes.channel.avatarUrl,
         totalSubscribers: liveRes.channel.totalSubscribers,
       },
       overview: {
@@ -148,6 +185,9 @@ export function InsightsHub({ activeTab }: { activeTab: InsightsTabKey }) {
         },
         viewsSeries,
         realtime48hTotal: realtime48h,
+        realtime48hBars,
+        monthlyAudienceTotal: totalViewsRange,
+        monthlyAudienceSeries: viewsSeries,
         watchedRightNow: sortedVideos.slice(0, 3),
         recentVideo: videos[0]
           ? { ...videos[0], windowLabel: `Published ${videos[0].publishedAt}` }
@@ -163,6 +203,26 @@ export function InsightsHub({ activeTab }: { activeTab: InsightsTabKey }) {
         ...base.content,
         allViewsSeries: viewsSeries,
         trafficSources: liveRes.trafficSources || [],
+        typicalViewsByFormat: [
+          ...(shorts.length > 0
+            ? [
+                {
+                  label: "Shorts",
+                  views: Math.round(shorts.reduce((s, v) => s + v.views, 0) / shorts.length),
+                  color: "#7e7bf6",
+                },
+              ]
+            : []),
+          ...(longVideos.length > 0
+            ? [
+                {
+                  label: "Videos",
+                  views: Math.round(longVideos.reduce((s, v) => s + v.views, 0) / longVideos.length),
+                  color: "#38bdf8",
+                },
+              ]
+            : []),
+        ],
         shorts: {
           ...base.content.shorts,
           views: {
@@ -172,19 +232,30 @@ export function InsightsHub({ activeTab }: { activeTab: InsightsTabKey }) {
             usualMax: 0,
             unit: "count",
           },
+          viewsSeries: shorts.length > 0 ? viewsSeries : base.content.shorts.viewsSeries,
+          engagedViews: {
+            value: shorts.reduce((s, v) => s + v.engagedViews, 0),
+            delta: 0,
+            usualMin: 0,
+            usualMax: 0,
+            unit: "count",
+            spark: viewsSeries.slice(-14),
+          },
           likes: {
             value: shorts.reduce((s, v) => s + v.likes, 0),
             delta: 0,
             usualMin: 0,
             usualMax: 0,
             unit: "count",
-            spark: base.content.shorts.likes.spark,
+            spark: daily.slice(-14).map((d) => ({ date: d.date, label: d.label, value: d.likes })),
           },
           topShorts: shorts.slice(0, 5),
         },
       },
       audience: {
         ...base.audience,
+        monthlyAudienceTotal: totalViewsRange,
+        monthlyAudienceSeries: viewsSeries,
         subscribersDelta: {
           value: totalSubsDelta,
           delta: 0,
@@ -193,25 +264,24 @@ export function InsightsHub({ activeTab }: { activeTab: InsightsTabKey }) {
           unit: "signed",
         },
         subscribersSeries: subsSeries,
+        popularByBehavior: {
+          new: sortedVideos.slice(0, 3),
+          casual: sortedVideos.slice(0, 3),
+          regular: sortedVideos.slice(0, 3),
+        },
         geographies: liveRes.geographies || [],
         deviceTypes: liveRes.deviceTypes || [],
       },
       advanced: {
         ...base.advanced,
+        subscriberGrowth28d: subscriberGrowthSeries,
         byReport: {
           ...base.advanced.byReport,
-          top_content_28d: sortedVideos.map((v) => ({
-            id: v.id,
-            label: v.title,
-            durationLabel: v.durationLabel,
-            publishDate: v.publishedAt,
-            thumbGradient: v.thumbGradient,
-            views: v.views,
-            watchHours: v.watchHours,
-            subscribers: v.subscribersDelta,
-            impressions: 0,
-            ctrPct: 0,
-          })),
+          top_content_28d: videoRows,
+          realtime_performance: videoRows,
+          first_24h_performance: videoRows,
+          audience_size_growth: videoRows,
+          audience_retention: videoRows,
           traffic_sources_28d: (liveRes.trafficSources || []).map((t) => ({
             id: t.key,
             label: t.label,
@@ -244,12 +314,26 @@ export function InsightsHub({ activeTab }: { activeTab: InsightsTabKey }) {
     <div className="space-y-6">
       <div className="border-b border-white/10 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h1 className="font-display text-2xl font-bold tracking-tight">Channel insights</h1>
-            <p className="text-xs text-slate-400 mt-0.5">
-              {data.channel.name} · {data.channel.handle}
-              {loading ? " · Syncing live YouTube data..." : ""}
-            </p>
+          <div className="flex items-center gap-3">
+            {data.channel.avatarUrl ? (
+              <img
+                src={data.channel.avatarUrl}
+                alt={data.channel.name}
+                referrerPolicy="no-referrer"
+                className="h-10 w-10 rounded-full object-cover ring-2 ring-[#7c6df6]/40 shrink-0"
+              />
+            ) : (
+              <div className="h-10 w-10 rounded-full bg-gradient-to-br from-[#7c6df6] via-[#38bdf8] to-[#fb7185] flex items-center justify-center text-xs font-bold text-white shrink-0">
+                {data.channel.avatarInitials}
+              </div>
+            )}
+            <div>
+              <h1 className="font-display text-2xl font-bold tracking-tight">Channel insights</h1>
+              <p className="text-xs text-slate-400 mt-0.5">
+                {data.channel.name} · {data.channel.handle}
+                {loading ? " · Syncing live YouTube data..." : ""}
+              </p>
+            </div>
           </div>
           <div className="flex items-center gap-2">
             <button
@@ -264,9 +348,9 @@ export function InsightsHub({ activeTab }: { activeTab: InsightsTabKey }) {
             <button
               type="button"
               onClick={() => handleOpenAdvanced("top_content_28d")}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-medium bg-[#141926] border border-white/15 text-white hover:bg-[#1e2538] transition"
+              className="btn-aurora inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-semibold transition"
             >
-              <SlidersHorizontal className="w-3.5 h-3.5 text-[#c4b5fd]" />
+              <SlidersHorizontal className="w-3.5 h-3.5" />
               Advanced mode
             </button>
           </div>

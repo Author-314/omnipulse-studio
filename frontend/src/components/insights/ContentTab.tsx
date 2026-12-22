@@ -45,7 +45,6 @@ export function ContentTab({
 
   return (
     <div className="space-y-6">
-      {/* Format pill sub-tabs */}
       <div className="flex items-center gap-2">
         {SUB_TABS.map((t) => (
           <button
@@ -54,8 +53,8 @@ export function ContentTab({
             onClick={() => setSubTab(t.key)}
             className={`px-4 py-1.5 rounded-full text-xs font-medium transition ${
               subTab === t.key
-                ? "bg-white text-black"
-                : "bg-[#1f1f1f] text-neutral-300 hover:bg-[#2f2f2f] border border-white/10"
+                ? "btn-aurora"
+                : "bg-white/[0.05] text-slate-300 hover:bg-white/[0.1] border border-white/10"
             }`}
           >
             {t.label}
@@ -63,7 +62,6 @@ export function ContentTab({
         ))}
       </div>
 
-      {/* ALL SUB-TAB */}
       {subTab === "all" && (
         <div className="space-y-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -78,12 +76,12 @@ export function ContentTab({
           <div className="studio-card p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <div className="text-sm font-medium text-neutral-300">Views by format</div>
-                <div className="text-2xl font-bold tabular-nums mt-1">
+                <div className="text-sm font-medium text-slate-300">Views by format</div>
+                <div className="text-2xl font-bold font-mono-num mt-1">
                   {fmtCompact(data.overview.views.value)}
                 </div>
               </div>
-              <div className="flex items-center gap-4 text-xs text-neutral-300">
+              <div className="flex items-center gap-4 text-xs text-slate-300">
                 <span className="inline-flex items-center gap-1.5">
                   <span className="h-2.5 w-2.5 rounded-full bg-[#7e7bf6]" /> Shorts
                 </span>
@@ -109,54 +107,58 @@ export function ContentTab({
               <div className="flex items-start justify-between">
                 <div>
                   <div className="font-semibold text-sm">New viewers</div>
-                  <div className="text-xs text-neutral-400">Last 28 days</div>
+                  <div className="text-xs text-slate-400">{data.rangeLabel}</div>
                 </div>
                 <ProcessingClockHint days={2} />
               </div>
-              <ProportionBar items={c.newViewersByFormat} />
+              {c.newViewersByFormat.length ? <ProportionBar items={c.newViewersByFormat} /> : <EmptyState />}
             </div>
 
             <div className="studio-card p-5 space-y-4">
               <div className="flex items-start justify-between">
                 <div>
                   <div className="font-semibold text-sm">Regular viewers</div>
-                  <div className="text-xs text-neutral-400">Last 28 days</div>
+                  <div className="text-xs text-slate-400">{data.rangeLabel}</div>
                 </div>
                 <ProcessingClockHint days={2} />
               </div>
-              <ProportionBar items={c.regularViewersByFormat} />
+              {c.regularViewersByFormat.length ? <ProportionBar items={c.regularViewersByFormat} /> : <EmptyState />}
             </div>
 
             <div className="studio-card p-5 space-y-4">
               <div>
                 <div className="font-semibold text-sm">Subscribers</div>
-                <div className="text-xs text-neutral-400">Last 28 days</div>
+                <div className="text-xs text-slate-400">{data.rangeLabel}</div>
               </div>
-              <ProportionBar items={c.subscribersByFormat} />
+              {c.subscribersByFormat.length ? <ProportionBar items={c.subscribersByFormat} /> : <EmptyState />}
             </div>
 
             <div className="studio-card p-5 space-y-4">
               <div>
                 <div className="font-semibold text-sm">Typical views</div>
-                <div className="text-xs text-neutral-400">First 28 days</div>
+                <div className="text-xs text-slate-400">By format</div>
               </div>
-              <div className="space-y-3">
-                {c.typicalViewsByFormat.map((row) => (
-                  <div key={row.label} className="flex items-center justify-between text-xs">
-                    <span className="inline-flex items-center gap-2 text-neutral-200">
-                      <span className="h-2.5 w-2.5 rounded-full" style={{ background: row.color }} />
-                      {row.label}
-                    </span>
-                    <span className="tabular-nums font-medium">{fmtCompact(row.views)} views</span>
-                  </div>
-                ))}
-              </div>
+              {c.typicalViewsByFormat.length ? (
+                <div className="space-y-3">
+                  {c.typicalViewsByFormat.map((row) => (
+                    <div key={row.label} className="flex items-center justify-between text-xs">
+                      <span className="inline-flex items-center gap-2 text-slate-200">
+                        <span className="h-2.5 w-2.5 rounded-full" style={{ background: row.color }} />
+                        {row.label}
+                      </span>
+                      <span className="font-mono-num font-medium">{fmtCompact(row.views)} views</span>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <EmptyState />
+              )}
             </div>
 
             <div className="studio-card p-5 space-y-3">
               <div>
                 <div className="font-semibold text-sm">Viewers across formats</div>
-                <div className="text-xs text-neutral-400">Returning viewers • Last 28 days</div>
+                <div className="text-xs text-slate-400">Returning viewers • {data.rangeLabel}</div>
               </div>
               {c.viewersAcrossFormatsEnoughData ? <div /> : <EmptyState />}
             </div>
@@ -168,15 +170,14 @@ export function ContentTab({
             >
               <div>
                 <div className="font-semibold text-sm">How viewers find your content</div>
-                <div className="text-xs text-neutral-400">Views • Last 28 days</div>
+                <div className="text-xs text-slate-400">Views • {data.rangeLabel}</div>
               </div>
-              <ProportionBar items={c.trafficSources} />
+              {c.trafficSources.length ? <ProportionBar items={c.trafficSources} /> : <EmptyState />}
             </button>
           </div>
         </div>
       )}
 
-      {/* SHORTS SUB-TAB */}
       {subTab === "shorts" && (
         <div className="space-y-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -191,9 +192,9 @@ export function ContentTab({
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-start">
             <div className="studio-card p-5 lg:col-span-2 space-y-4">
               <div>
-                <div className="text-sm text-neutral-300 font-medium">Views</div>
+                <div className="text-sm text-slate-300 font-medium">Views</div>
                 <div className="flex items-baseline gap-2.5 mt-1">
-                  <span className="text-3xl font-bold tabular-nums">{fmtCompact(c.shorts.views.value)}</span>
+                  <span className="text-3xl font-bold font-mono-num">{fmtCompact(c.shorts.views.value)}</span>
                   <DeltaBadge metric={c.shorts.views} />
                 </div>
               </div>
@@ -208,10 +209,10 @@ export function ContentTab({
               ].map((card) => (
                 <div key={card.label} className="studio-card p-4 space-y-2">
                   <div className="flex items-center justify-between">
-                    <span className="text-xs text-neutral-300">{card.label}</span>
+                    <span className="text-xs text-slate-300">{card.label}</span>
                     <DeltaBadge metric={card.metric} />
                   </div>
-                  <div className="text-xl font-bold tabular-nums">
+                  <div className="text-xl font-bold font-mono-num">
                     {card.signed && card.metric.value >= 0 ? "+" : ""}
                     {fmtCompact(card.metric.value)}
                   </div>
@@ -225,15 +226,15 @@ export function ContentTab({
             <div className="studio-card p-5 space-y-4">
               <div>
                 <div className="font-semibold text-sm">How viewers engaged</div>
-                <div className="text-xs text-neutral-400">Last 28 days</div>
+                <div className="text-xs text-slate-400">{data.rangeLabel}</div>
               </div>
-              <ProportionBar items={c.shorts.stayedVsSwiped} />
+              {c.shorts.stayedVsSwiped.length ? <ProportionBar items={c.shorts.stayedVsSwiped} /> : <EmptyState />}
             </div>
 
             <div className="studio-card p-5 space-y-4">
               <div>
                 <div className="font-semibold text-sm">How viewers find your Shorts</div>
-                <div className="text-xs text-neutral-400">Views • Last 28 days</div>
+                <div className="text-xs text-slate-400">Views • {data.rangeLabel}</div>
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {SHORTS_DISCOVERY_TABS.map((t) => (
@@ -244,44 +245,67 @@ export function ContentTab({
                     className={`px-2.5 py-1 rounded-full text-[11px] font-medium ${
                       discoveryFilter === t.key
                         ? "bg-white text-black"
-                        : "bg-[#2a2a2a] text-neutral-300 hover:bg-[#353535]"
+                        : "bg-white/[0.06] text-slate-300 hover:bg-white/[0.12]"
                     }`}
                   >
                     {t.label}
                   </button>
                 ))}
               </div>
-              <ProportionBar items={c.shorts.discoveryByFilter[discoveryFilter]} mode="rows" />
+              {c.shorts.discoveryByFilter[discoveryFilter].length ? (
+                <ProportionBar items={c.shorts.discoveryByFilter[discoveryFilter]} mode="rows" />
+              ) : (
+                <EmptyState />
+              )}
             </div>
 
             <div className="studio-card p-5 space-y-3">
               <div>
                 <div className="font-semibold text-sm">Top Shorts</div>
-                <div className="text-xs text-neutral-400">Views • Last 28 days</div>
+                <div className="text-xs text-slate-400">Views • {data.rangeLabel}</div>
               </div>
-              <div className="space-y-2.5">
-                {c.shorts.topShorts.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => onOpenAdvanced("top_content_28d")}
-                    className="w-full flex items-center gap-3 text-left hover:bg-white/5 p-1 rounded-lg"
-                  >
-                    <div
-                      className="h-9 w-12 rounded shrink-0"
-                      style={{ background: `linear-gradient(135deg, ${item.thumbGradient[0]}, ${item.thumbGradient[1]})` }}
-                    />
-                    <span className="flex-1 min-w-0 text-xs text-neutral-200 truncate">{item.title}</span>
-                    <span className="text-xs font-medium tabular-nums">{fmtCompact(item.views)}</span>
-                  </button>
-                ))}
-              </div>
+              {c.shorts.topShorts.length > 0 ? (
+                <div className="space-y-2.5">
+                  {c.shorts.topShorts.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => onOpenAdvanced("top_content_28d")}
+                      className="w-full flex items-center gap-3 text-left hover:bg-white/5 p-1 rounded-lg"
+                    >
+                      <div
+                        className="h-10 w-16 rounded-md shrink-0 relative overflow-hidden ring-1 ring-white/10"
+                        style={{
+                          background: `linear-gradient(135deg, ${item.thumbGradient[0]}, ${item.thumbGradient[1]})`,
+                        }}
+                      >
+                        {item.thumbnailUrl && (
+                          <img
+                            src={item.thumbnailUrl}
+                            alt={item.title}
+                            referrerPolicy="no-referrer"
+                            className="h-full w-full object-cover"
+                          />
+                        )}
+                        {item.durationLabel && item.durationLabel !== "0:00" && (
+                          <span className="absolute bottom-0.5 right-0.5 px-1 rounded bg-black/80 text-[9px] font-mono-num text-white">
+                            {item.durationLabel}
+                          </span>
+                        )}
+                      </div>
+                      <span className="flex-1 min-w-0 text-xs text-slate-200 truncate">{item.title}</span>
+                      <span className="text-xs font-medium font-mono-num">{fmtCompact(item.views)}</span>
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <EmptyState />
+              )}
             </div>
           </div>
         </div>
       )}
 
-      {/* POSTS SUB-TAB */}
       {subTab === "posts" && (
         <div className="space-y-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -296,9 +320,9 @@ export function ContentTab({
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-start">
             <div className="studio-card p-5 lg:col-span-2 space-y-4">
               <div>
-                <div className="text-sm text-neutral-300 font-medium">Impressions</div>
+                <div className="text-sm text-slate-300 font-medium">Impressions</div>
                 <div className="flex items-baseline gap-2.5 mt-1">
-                  <span className="text-3xl font-bold tabular-nums">{fmtCompact(c.posts.impressions.value)}</span>
+                  <span className="text-3xl font-bold font-mono-num">{fmtCompact(c.posts.impressions.value)}</span>
                   <DeltaBadge metric={c.posts.impressions} />
                 </div>
               </div>
@@ -312,10 +336,10 @@ export function ContentTab({
               ].map((card) => (
                 <div key={card.label} className="studio-card p-4 space-y-2">
                   <div className="flex items-center justify-between">
-                    <span className="text-xs text-neutral-300">{card.label}</span>
+                    <span className="text-xs text-slate-300">{card.label}</span>
                     <DeltaBadge metric={card.metric} />
                   </div>
-                  <div className="text-xl font-bold tabular-nums">
+                  <div className="text-xl font-bold font-mono-num">
                     {card.signed && card.metric.value >= 0 ? "+" : ""}
                     {fmtCompact(card.metric.value)}
                   </div>
@@ -328,7 +352,7 @@ export function ContentTab({
           <div className="studio-card p-5 space-y-3">
             <div>
               <div className="font-semibold text-sm">Top posts</div>
-              <div className="text-xs text-neutral-400">Last 28 days</div>
+              <div className="text-xs text-slate-400">{data.rangeLabel}</div>
             </div>
             {c.posts.topPosts.length ? <div /> : <EmptyState />}
           </div>
