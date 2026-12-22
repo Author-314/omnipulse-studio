@@ -1,6 +1,6 @@
 # OmniPulse Studio
 
-**Live Site:** https://frontend-seven-weld-tnnpnlcoql.vercel.app/
+**Live Site:** https://omnipulse-studio-app.vercel.app/
 
 Multi-account social media command center for **YouTube**, **Instagram**, and **Facebook** — deployed on Vercel with Next.js App Router API routes and an optional standalone Express + TypeScript backend.
 
@@ -14,7 +14,7 @@ Multi-account social media command center for **YouTube**, **Instagram**, and **
 
 ## Deployment (Vercel)
 Connected directly to `Author-314/omnipulse-studio` (`main`, Root Directory: `frontend`):
-- **Production URL:** https://frontend-seven-weld-tnnpnlcoql.vercel.app/
+- **Production URL:** https://omnipulse-studio-app.vercel.app/
 - **Required Vercel Environment Variables:**
   - `GOOGLE_CLIENT_ID`
   - `GOOGLE_CLIENT_SECRET`

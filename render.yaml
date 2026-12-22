@@ -10,9 +10,9 @@ services:
       - key: NODE_ENV
         value: production
       - key: FRONTEND_URL
-        value: https://frontend-seven-weld-tnnpnlcoql.vercel.app
+        value: https://omnipulse-studio-app.vercel.app
       - key: CORS_ORIGIN
-        value: https://frontend-seven-weld-tnnpnlcoql.vercel.app
+        value: https://omnipulse-studio-app.vercel.app
       - key: SESSION_SECRET
         generateValue: true
       - key: GOOGLE_CLIENT_ID
