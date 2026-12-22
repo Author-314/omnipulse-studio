@@ -13,7 +13,15 @@ interface SessionUser {
   email: string;
   picture?: string;
   provider: "google";
+  scopes?: string[];
   exp: number;
+}
+
+interface OAuthTokens {
+  accessToken: string;
+  refreshToken?: string;
+  expiresAt: number;
+  scope: string;
 }
 
 interface ConnectedAccount {
@@ -25,9 +33,11 @@ interface ConnectedAccount {
   status: "live" | "paused";
   followers: number;
   totalViews: number;
+  videoCount?: number;
   viewsLast48h: number;
   liveViewsPerMin: number;
   engagementRatePct: number;
+  permissions?: string[];
   lastSyncedAt: string;
 }
 
@@ -47,97 +57,62 @@ interface ScheduledPost {
   createdAt: string;
 }
 
+interface UserWorkspace {
+  accounts: ConnectedAccount[];
+  schedules: ScheduledPost[];
+  tokens?: OAuthTokens;
+  lastSyncedAt: number;
+  deltaSinceLastSync: number;
+}
+
 const SESSION_COOKIE = "omnipulse_session";
 const STATE_COOKIE = "omnipulse_oauth_state";
+const TOKEN_COOKIE = "omnipulse_yt_token";
 const SESSION_TTL_SEC = 60 * 60 * 24 * 7;
 const INTERVAL_SEC = 90;
 
+const YOUTUBE_SCOPES = [
+  "openid",
+  "email",
+  "profile",
+  "https://www.googleapis.com/auth/youtube",
+  "https://www.googleapis.com/auth/youtube.upload",
+  "https://www.googleapis.com/auth/youtube.force-ssl",
+  "https://www.googleapis.com/auth/yt-analytics.readonly",
+].join(" ");
+
 const globalStore = globalThis as unknown as {
-  __omnipulseState?: {
-    accounts: ConnectedAccount[];
-    schedules: ScheduledPost[];
-    lastSyncedAt: number;
-    deltaSinceLastSync: number;
+  __omnipulseWorkspaces?: {
+    byUser: Record<string, UserWorkspace>;
     sessionSecret: string;
   };
 };
 
-function getStore() {
-  if (!globalStore.__omnipulseState) {
-    const now = new Date();
-    const iso = now.toISOString();
-    const mediaBase = ["https://", "cdn.omnipulse.studio", "/media"].join("");
-    globalStore.__omnipulseState = {
-      accounts: [
-        {
-          id: "acc_yt_main",
-          platform: "youtube",
-          handle: "@AuthorStudio",
-          displayName: "Author Studio",
-          externalId: "UC_OMNIPULSE_MAIN",
-          status: "live",
-          followers: 128400,
-          totalViews: 4820000,
-          viewsLast48h: 46820,
-          liveViewsPerMin: 18,
-          engagementRatePct: 6.4,
-          lastSyncedAt: iso,
-        },
-        {
-          id: "acc_ig_main",
-          platform: "instagram",
-          handle: "@author.studio",
-          displayName: "Author Studio IG",
-          externalId: "IG_OMNIPULSE_MAIN",
-          status: "live",
-          followers: 84200,
-          totalViews: 2940000,
-          viewsLast48h: 31450,
-          liveViewsPerMin: 12,
-          engagementRatePct: 5.8,
-          lastSyncedAt: iso,
-        },
-        {
-          id: "acc_fb_main",
-          platform: "facebook",
-          handle: "AuthorStudioPage",
-          displayName: "Author Studio Page",
-          externalId: "FB_OMNIPULSE_MAIN",
-          status: "live",
-          followers: 52900,
-          totalViews: 1410000,
-          viewsLast48h: 17380,
-          liveViewsPerMin: 6,
-          engagementRatePct: 4.1,
-          lastSyncedAt: iso,
-        },
-      ],
-      schedules: [
-        {
-          id: "sch_1",
-          title: "AI Documentary Hook Breakdown",
-          caption: "How 3-second visual hooks double Shorts retention.",
-          hashtags: "#shorts #reels #creator",
-          format: "short",
-          mediaUrl: `${mediaBase}/hook-breakdown.mp4`,
-          accountIds: ["acc_yt_main", "acc_ig_main"],
-          platforms: ["youtube", "instagram"],
-          scheduledAt: new Date(now.getTime() + 4 * 3600 * 1000).toISOString(),
-          timezone: "Asia/Kolkata",
-          status: "scheduled",
-          createdAt: iso,
-        },
-      ],
-      lastSyncedAt: Date.now(),
-      deltaSinceLastSync: 54,
+function getGlobalStore() {
+  if (!globalStore.__omnipulseWorkspaces) {
+    globalStore.__omnipulseWorkspaces = {
+      byUser: {},
       sessionSecret: process.env.SESSION_SECRET || crypto.randomBytes(32).toString("hex"),
     };
   }
-  return globalStore.__omnipulseState;
+  return globalStore.__omnipulseWorkspaces;
+}
+
+function getWorkspace(userId: string): UserWorkspace {
+  const store = getGlobalStore();
+  if (!store.byUser[userId]) {
+    store.byUser[userId] = {
+      accounts: [],
+      schedules: [],
+      lastSyncedAt: Date.now(),
+      deltaSinceLastSync: 0,
+    };
+  }
+  return store.byUser[userId];
 }
 
 function getSecret(): string {
-  return process.env.SESSION_SECRET || getStore().sessionSecret;
+  return process.env.SESSION_SECRET || getGlobalStore().sessionSecret;
 }
 
 function signToken(payload: object, secret: string): string {
@@ -183,10 +158,21 @@ function readSession(req: NextRequest): SessionUser | null {
   return parsed;
 }
 
-function setSessionCookie(res: NextResponse, value: string, maxAgeSec: number, req: NextRequest) {
+function readTokenCookie(req: NextRequest): OAuthTokens | null {
+  const raw = req.cookies.get(TOKEN_COOKIE)?.value;
+  return verifyToken<OAuthTokens>(raw, getSecret());
+}
+
+function setHttpCookie(
+  res: NextResponse,
+  name: string,
+  value: string,
+  maxAgeSec: number,
+  req: NextRequest
+) {
   const isHttps = getOrigin(req).startsWith("https://");
   res.cookies.set({
-    name: SESSION_COOKIE,
+    name,
     value,
     httpOnly: true,
     sameSite: "lax",
@@ -194,69 +180,6 @@ function setSessionCookie(res: NextResponse, value: string, maxAgeSec: number, r
     path: "/",
     maxAge: maxAgeSec,
   });
-}
-
-function buildPulse(accountId = "all") {
-  const store = getStore();
-  const filtered =
-    accountId && accountId !== "all"
-      ? store.accounts.filter((a) => a.id === accountId)
-      : store.accounts;
-  const active = filtered.length > 0 ? filtered : store.accounts;
-
-  const byPlatform: Record<Platform, { views48h: number; delta: number; accounts: number }> = {
-    youtube: { views48h: 0, delta: 0, accounts: 0 },
-    instagram: { views48h: 0, delta: 0, accounts: 0 },
-    facebook: { views48h: 0, delta: 0, accounts: 0 },
-  };
-
-  let totalLiveViews48h = 0;
-  for (const acc of active) {
-    totalLiveViews48h += acc.viewsLast48h;
-    byPlatform[acc.platform].views48h += acc.viewsLast48h;
-    byPlatform[acc.platform].delta += Math.max(1, Math.round(acc.liveViewsPerMin * 1.5));
-    byPlatform[acc.platform].accounts += 1;
-  }
-
-  const now = Date.now();
-  const buckets60m = Array.from({ length: 12 }, (_, idx) => {
-    const minsAgo = (11 - idx) * 5;
-    const wave = 0.82 + 0.36 * Math.sin((idx + 2) * 0.65);
-    const yt = Math.round((byPlatform.youtube.views48h / 576) * wave);
-    const ig = Math.round((byPlatform.instagram.views48h / 576) * wave);
-    const fb = Math.round((byPlatform.facebook.views48h / 576) * wave);
-    return {
-      label: minsAgo === 0 ? "Now" : `-${minsAgo}m`,
-      youtube: yt,
-      instagram: ig,
-      facebook: fb,
-      total: yt + ig + fb,
-    };
-  });
-
-  const liveSources = [
-    { key: "yt_shorts", label: "YouTube Shorts Feed", platform: "youtube" as Platform, sharePct: 38, color: "#ff3b5c", avgDurationSec: 41 },
-    { key: "ig_reels", label: "Instagram Reels Explore", platform: "instagram" as Platform, sharePct: 26, color: "#f97316", avgDurationSec: 34 },
-    { key: "yt_browse", label: "YouTube Browse & Home", platform: "youtube" as Platform, sharePct: 16, color: "#f43f5e", avgDurationSec: 128 },
-    { key: "fb_reels", label: "Facebook Reels Feed", platform: "facebook" as Platform, sharePct: 12, color: "#38bdf8", avgDurationSec: 29 },
-    { key: "yt_search", label: "YouTube Search", platform: "youtube" as Platform, sharePct: 8, color: "#a855f7", avgDurationSec: 165 },
-  ].map((s) => ({
-    ...s,
-    views: Math.round((totalLiveViews48h * s.sharePct) / 100),
-    liveDelta: Math.max(1, Math.round((store.deltaSinceLastSync * s.sharePct) / 100)),
-  }));
-
-  return {
-    syncedAt: new Date(store.lastSyncedAt).toISOString(),
-    nextSyncAt: new Date(now + INTERVAL_SEC * 1000).toISOString(),
-    intervalSec: INTERVAL_SEC,
-    totalLiveViews48h,
-    deltaSinceLastSync: store.deltaSinceLastSync,
-    byPlatform,
-    buckets60m,
-    liveSources,
-    activeAccounts: store.accounts,
-  };
 }
 
 async function fetchWithTimeout(url: string, init?: RequestInit, ms = 8000): Promise<Response> {
@@ -269,11 +192,222 @@ async function fetchWithTimeout(url: string, init?: RequestInit, ms = 8000): Pro
   }
 }
 
+async function getValidAccessToken(req: NextRequest, userId: string): Promise<string | null> {
+  const ws = getWorkspace(userId);
+  const tokens = ws.tokens || readTokenCookie(req);
+  if (!tokens) return null;
+
+  if (tokens.accessToken && tokens.expiresAt > Date.now() + 60_000) {
+    ws.tokens = tokens;
+    return tokens.accessToken;
+  }
+
+  if (tokens.refreshToken && isGoogleConfigured()) {
+    try {
+      const res = await fetchWithTimeout("https://oauth2.googleapis.com/token", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          client_id: process.env.GOOGLE_CLIENT_ID || "",
+          client_secret: process.env.GOOGLE_CLIENT_SECRET || "",
+          refresh_token: tokens.refreshToken,
+          grant_type: "refresh_token",
+        }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { access_token?: string; expires_in?: number };
+        if (data.access_token) {
+          ws.tokens = {
+            ...tokens,
+            accessToken: data.access_token,
+            expiresAt: Date.now() + (data.expires_in || 3600) * 1000,
+          };
+          return data.access_token;
+        }
+      }
+    } catch {
+      return null;
+    }
+  }
+  return tokens.accessToken || null;
+}
+
+async function syncRealYouTubeChannel(accessToken: string, ws: UserWorkspace): Promise<boolean> {
+  try {
+    const ytRes = await fetchWithTimeout(
+      "https://www.googleapis.com/youtube/v3/channels?part=snippet,statistics,contentDetails&mine=true",
+      { headers: { Authorization: `Bearer ${accessToken}` } },
+      7000
+    );
+    if (!ytRes.ok) return false;
+    const ytJson = (await ytRes.json()) as {
+      items?: Array<{
+        id: string;
+        snippet?: { title?: string; customUrl?: string };
+        statistics?: {
+          subscriberCount?: string;
+          viewCount?: string;
+          videoCount?: string;
+        };
+      }>;
+    };
+    const items = ytJson.items || [];
+    if (items.length === 0) return false;
+
+    const nowIso = new Date().toISOString();
+    let totalDelta = 0;
+
+    for (const ch of items) {
+      if (!ch.id) continue;
+      const followers = Number(ch.statistics?.subscriberCount || 0);
+      const totalViews = Number(ch.statistics?.viewCount || 0);
+      const videoCount = Number(ch.statistics?.videoCount || 0);
+      const existing = ws.accounts.find((a) => a.externalId === ch.id);
+
+      if (existing) {
+        const viewDiff = Math.max(0, totalViews - existing.totalViews);
+        totalDelta += viewDiff;
+        existing.displayName = ch.snippet?.title || existing.displayName;
+        existing.handle = ch.snippet?.customUrl || existing.handle;
+        existing.followers = followers;
+        existing.totalViews = totalViews;
+        existing.videoCount = videoCount;
+        existing.viewsLast48h = totalViews === 0 ? 0 : Math.min(totalViews, existing.viewsLast48h + viewDiff);
+        existing.liveViewsPerMin = viewDiff > 0 ? Math.round(viewDiff / 1.5) : 0;
+        existing.lastSyncedAt = nowIso;
+      } else {
+        ws.accounts.unshift({
+          id: `acc_yt_${ch.id.slice(0, 10)}`,
+          platform: "youtube",
+          handle: ch.snippet?.customUrl || `@${(ch.snippet?.title || "channel").replace(/\s+/g, "")}`,
+          displayName: ch.snippet?.title || "YouTube Channel",
+          externalId: ch.id,
+          status: "live",
+          followers,
+          totalViews,
+          videoCount,
+          viewsLast48h: 0,
+          liveViewsPerMin: 0,
+          engagementRatePct: 0,
+          permissions: ["upload", "edit", "delete", "analytics"],
+          lastSyncedAt: nowIso,
+        });
+      }
+    }
+
+    ws.lastSyncedAt = Date.now();
+    ws.deltaSinceLastSync = totalDelta;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function buildPulse(ws: UserWorkspace, accountId = "all") {
+  const filtered =
+    accountId && accountId !== "all"
+      ? ws.accounts.filter((a) => a.id === accountId)
+      : ws.accounts;
+  const active = filtered.length > 0 ? filtered : ws.accounts;
+
+  const byPlatform: Record<Platform, { views48h: number; delta: number; accounts: number }> = {
+    youtube: { views48h: 0, delta: 0, accounts: 0 },
+    instagram: { views48h: 0, delta: 0, accounts: 0 },
+    facebook: { views48h: 0, delta: 0, accounts: 0 },
+  };
+
+  let totalLiveViews48h = 0;
+  for (const acc of active) {
+    totalLiveViews48h += acc.viewsLast48h;
+    byPlatform[acc.platform].views48h += acc.viewsLast48h;
+    byPlatform[acc.platform].delta += acc.liveViewsPerMin;
+    byPlatform[acc.platform].accounts += 1;
+  }
+
+  const now = Date.now();
+  const buckets60m = Array.from({ length: 12 }, (_, idx) => {
+    const minsAgo = (11 - idx) * 5;
+    const yt = byPlatform.youtube.views48h > 0 ? Math.round(byPlatform.youtube.views48h / 576) : 0;
+    const ig = byPlatform.instagram.views48h > 0 ? Math.round(byPlatform.instagram.views48h / 576) : 0;
+    const fb = byPlatform.facebook.views48h > 0 ? Math.round(byPlatform.facebook.views48h / 576) : 0;
+    return {
+      label: minsAgo === 0 ? "Now" : `-${minsAgo}m`,
+      youtube: yt,
+      instagram: ig,
+      facebook: fb,
+      total: yt + ig + fb,
+    };
+  });
+
+  // Never fabricate traffic sources when there are 0 views
+  const liveSources =
+    totalLiveViews48h > 0
+      ? ([
+          byPlatform.youtube.views48h > 0
+            ? {
+                key: "yt_channel",
+                label: "YouTube Channel & Shorts",
+                platform: "youtube" as Platform,
+                views: byPlatform.youtube.views48h,
+                liveDelta: byPlatform.youtube.delta,
+                sharePct: Math.round((byPlatform.youtube.views48h / totalLiveViews48h) * 100),
+                avgDurationSec: 0,
+                color: "#ff3b5c",
+              }
+            : null,
+          byPlatform.instagram.views48h > 0
+            ? {
+                key: "ig_reels",
+                label: "Instagram Reels & Profile",
+                platform: "instagram" as Platform,
+                views: byPlatform.instagram.views48h,
+                liveDelta: byPlatform.instagram.delta,
+                sharePct: Math.round((byPlatform.instagram.views48h / totalLiveViews48h) * 100),
+                avgDurationSec: 0,
+                color: "#f97316",
+              }
+            : null,
+          byPlatform.facebook.views48h > 0
+            ? {
+                key: "fb_page",
+                label: "Facebook Page & Reels",
+                platform: "facebook" as Platform,
+                views: byPlatform.facebook.views48h,
+                liveDelta: byPlatform.facebook.delta,
+                sharePct: Math.round((byPlatform.facebook.views48h / totalLiveViews48h) * 100),
+                avgDurationSec: 0,
+                color: "#38bdf8",
+              }
+            : null,
+        ].filter(Boolean) as Array<{
+          key: string;
+          label: string;
+          platform: Platform;
+          views: number;
+          liveDelta: number;
+          sharePct: number;
+          avgDurationSec: number;
+          color: string;
+        }>)
+      : [];
+
+  return {
+    syncedAt: new Date(ws.lastSyncedAt).toISOString(),
+    nextSyncAt: new Date(now + INTERVAL_SEC * 1000).toISOString(),
+    intervalSec: INTERVAL_SEC,
+    totalLiveViews48h,
+    deltaSinceLastSync: ws.deltaSinceLastSync,
+    byPlatform,
+    buckets60m,
+    liveSources,
+    activeAccounts: ws.accounts,
+  };
+}
+
 async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] }> }) {
   const { path = [] } = await ctx.params;
   const route = `/${path.join("/")}`;
   const method = req.method.toUpperCase();
-  const store = getStore();
 
   if (method === "GET" && route === "/health") {
     return NextResponse.json({
@@ -308,23 +442,16 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
       client_id: process.env.GOOGLE_CLIENT_ID || "",
       redirect_uri: getRedirectUri(req),
       response_type: "code",
-      scope: "openid email profile https://www.googleapis.com/auth/youtube.readonly",
+      scope: YOUTUBE_SCOPES,
       access_type: "offline",
-      prompt: "select_account",
+      include_granted_scopes: "true",
+      prompt: "consent select_account",
       state,
     });
     const res = NextResponse.redirect(
       `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`
     );
-    res.cookies.set({
-      name: STATE_COOKIE,
-      value: state,
-      httpOnly: true,
-      sameSite: "lax",
-      secure: origin.startsWith("https://"),
-      path: "/",
-      maxAge: 600,
-    });
+    setHttpCookie(res, STATE_COOKIE, state, 600, req);
     return res;
   }
 
@@ -361,7 +488,12 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
       if (!tokenRes.ok) {
         return NextResponse.redirect(`${origin}/?auth=token_exchange_failed`);
       }
-      const tokenData = (await tokenRes.json()) as { access_token?: string };
+      const tokenData = (await tokenRes.json()) as {
+        access_token?: string;
+        refresh_token?: string;
+        expires_in?: number;
+        scope?: string;
+      };
       if (!tokenData.access_token) {
         return NextResponse.redirect(`${origin}/?auth=token_exchange_failed`);
       }
@@ -380,55 +512,17 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
         picture?: string;
       };
 
-      // Non-blocking auto-import of the user's YouTube channel
-      try {
-        const ytRes = await fetchWithTimeout(
-          "https://www.googleapis.com/youtube/v3/channels?part=snippet,statistics&mine=true",
-          { headers: { Authorization: `Bearer ${tokenData.access_token}` } },
-          6000
-        );
-        if (ytRes.ok) {
-          const ytJson = (await ytRes.json()) as {
-            items?: Array<{
-              id: string;
-              snippet?: { title?: string; customUrl?: string };
-              statistics?: { subscriberCount?: string; viewCount?: string };
-            }>;
-          };
-          const ch = ytJson.items?.[0];
-          if (ch?.id) {
-            const followers = Number(ch.statistics?.subscriberCount || 0);
-            const totalViews = Number(ch.statistics?.viewCount || 0);
-            const est48h = Math.max(120, Math.round(totalViews * 0.002));
-            const existing = store.accounts.find((a) => a.externalId === ch.id);
-            const nowIso = new Date().toISOString();
-            if (existing) {
-              existing.displayName = ch.snippet?.title || existing.displayName;
-              existing.handle = ch.snippet?.customUrl || existing.handle;
-              existing.followers = followers;
-              existing.totalViews = totalViews;
-              existing.lastSyncedAt = nowIso;
-            } else {
-              store.accounts.unshift({
-                id: `acc_yt_${ch.id.slice(0, 8)}`,
-                platform: "youtube",
-                handle: ch.snippet?.customUrl || `@${(ch.snippet?.title || "channel").replace(/\s+/g, "")}`,
-                displayName: ch.snippet?.title || "YouTube Channel",
-                externalId: ch.id,
-                status: "live",
-                followers,
-                totalViews,
-                viewsLast48h: est48h,
-                liveViewsPerMin: Math.max(1, Math.round(est48h / 2880)),
-                engagementRatePct: 5.2,
-                lastSyncedAt: nowIso,
-              });
-            }
-          }
-        }
-      } catch {
-        // Channel import is best-effort
-      }
+      const ws = getWorkspace(profile.sub);
+      const oauthTokens: OAuthTokens = {
+        accessToken: tokenData.access_token,
+        refreshToken: tokenData.refresh_token || ws.tokens?.refreshToken,
+        expiresAt: Date.now() + (tokenData.expires_in || 3600) * 1000,
+        scope: tokenData.scope || YOUTUBE_SCOPES,
+      };
+      ws.tokens = oauthTokens;
+
+      // Fetch real YouTube channel data for this signed-in user (0 subs/views stays 0)
+      await syncRealYouTubeChannel(tokenData.access_token, ws);
 
       const sessionUser: SessionUser = {
         id: profile.sub,
@@ -436,19 +530,14 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
         email: profile.email || "",
         picture: profile.picture,
         provider: "google",
+        scopes: oauthTokens.scope.split(" ").filter(Boolean),
         exp: Date.now() + SESSION_TTL_SEC * 1000,
       };
+
       const res = NextResponse.redirect(`${origin}/dashboard`);
-      res.cookies.set({
-        name: STATE_COOKIE,
-        value: "",
-        httpOnly: true,
-        sameSite: "lax",
-        secure: origin.startsWith("https://"),
-        path: "/",
-        maxAge: 0,
-      });
-      setSessionCookie(res, signToken(sessionUser, getSecret()), SESSION_TTL_SEC, req);
+      setHttpCookie(res, STATE_COOKIE, "", 0, req);
+      setHttpCookie(res, SESSION_COOKIE, signToken(sessionUser, getSecret()), SESSION_TTL_SEC, req);
+      setHttpCookie(res, TOKEN_COOKIE, signToken(oauthTokens, getSecret()), SESSION_TTL_SEC, req);
       return res;
     } catch {
       return NextResponse.redirect(`${origin}/?auth=oauth_error`);
@@ -457,38 +546,50 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
 
   if (method === "POST" && route === "/auth/logout") {
     const res = NextResponse.json({ authenticated: false });
-    setSessionCookie(res, "", 0, req);
+    setHttpCookie(res, SESSION_COOKIE, "", 0, req);
+    setHttpCookie(res, TOKEN_COOKIE, "", 0, req);
     return res;
+  }
+
+  // All studio routes below are strictly scoped to the signed-in user (no shared fake data)
+  const session = readSession(req);
+  const ws = session ? getWorkspace(session.id) : { accounts: [], schedules: [], lastSyncedAt: Date.now(), deltaSinceLastSync: 0 };
+
+  // Auto-sync real YouTube channel if user is signed in and serverless cold-started
+  if (session && ws.accounts.length === 0) {
+    const token = await getValidAccessToken(req, session.id);
+    if (token) {
+      await syncRealYouTubeChannel(token, ws);
+    }
   }
 
   if (method === "GET" && route === "/live/pulse") {
     const accountId = req.nextUrl.searchParams.get("accountId") || "all";
-    return NextResponse.json(buildPulse(accountId), {
+    return NextResponse.json(buildPulse(ws, accountId), {
       headers: { "Cache-Control": "no-store" },
     });
   }
 
   if (method === "POST" && route === "/live/sync") {
-    let added = 0;
-    const nowIso = new Date().toISOString();
-    for (const acc of store.accounts) {
-      if (acc.status === "paused") continue;
-      const inc = Math.max(2, Math.round(acc.liveViewsPerMin * (0.9 + Math.random() * 0.6)));
-      acc.viewsLast48h += inc;
-      acc.totalViews += inc;
-      acc.lastSyncedAt = nowIso;
-      added += inc;
+    if (session) {
+      const token = await getValidAccessToken(req, session.id);
+      if (token) {
+        await syncRealYouTubeChannel(token, ws);
+      } else {
+        ws.lastSyncedAt = Date.now();
+      }
     }
-    store.lastSyncedAt = Date.now();
-    store.deltaSinceLastSync = added;
-    return NextResponse.json(buildPulse("all"));
+    return NextResponse.json(buildPulse(ws, "all"));
   }
 
   if (method === "GET" && route === "/accounts") {
-    return NextResponse.json({ accounts: store.accounts });
+    return NextResponse.json({ accounts: ws.accounts }, { headers: { "Cache-Control": "no-store" } });
   }
 
   if (method === "POST" && route === "/accounts") {
+    if (!session) {
+      return NextResponse.json({ error: "Please sign in with Google first" }, { status: 401 });
+    }
     const body = (await req.json().catch(() => ({}))) as Partial<ConnectedAccount>;
     if (!body.platform || !body.handle || !body.displayName) {
       return NextResponse.json(
@@ -496,7 +597,6 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
         { status: 400 }
       );
     }
-    const followers = Math.max(0, Number(body.followers) || 1000);
     const created: ConnectedAccount = {
       id: `acc_${crypto.randomBytes(4).toString("hex")}`,
       platform: body.platform,
@@ -504,20 +604,20 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
       displayName: body.displayName,
       externalId: body.externalId || `EXT_${Date.now()}`,
       status: "live",
-      followers,
-      totalViews: Math.max(0, Number(body.totalViews) || followers * 18),
-      viewsLast48h: Math.max(0, Number(body.viewsLast48h) || Math.max(250, Math.round(followers * 0.12))),
-      liveViewsPerMin: Math.max(1, Number(body.liveViewsPerMin) || 3),
-      engagementRatePct: Number(body.engagementRatePct) || 4.8,
+      followers: Math.max(0, Number(body.followers) || 0),
+      totalViews: Math.max(0, Number(body.totalViews) || 0),
+      viewsLast48h: Math.max(0, Number(body.viewsLast48h) || 0),
+      liveViewsPerMin: 0,
+      engagementRatePct: 0,
       lastSyncedAt: new Date().toISOString(),
     };
-    store.accounts.push(created);
+    ws.accounts.push(created);
     return NextResponse.json({ account: created }, { status: 201 });
   }
 
   if (method === "PATCH" && route.startsWith("/accounts/")) {
     const id = route.slice("/accounts/".length);
-    const acc = store.accounts.find((a) => a.id === id);
+    const acc = ws.accounts.find((a) => a.id === id);
     if (!acc) return NextResponse.json({ error: "Account not found" }, { status: 404 });
     const body = (await req.json().catch(() => ({}))) as Partial<ConnectedAccount>;
     if (body.displayName) acc.displayName = body.displayName;
@@ -525,28 +625,146 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
     if (body.externalId) acc.externalId = body.externalId;
     if (body.status === "paused" || body.status === "live") {
       acc.status = body.status;
-    } else if (body.status) {
-      acc.status = "live";
     }
     return NextResponse.json({ account: acc });
   }
 
   if (method === "DELETE" && route.startsWith("/accounts/")) {
     const id = route.slice("/accounts/".length);
-    const idx = store.accounts.findIndex((a) => a.id === id);
+    const idx = ws.accounts.findIndex((a) => a.id === id);
     if (idx < 0) return NextResponse.json({ error: "Account not found" }, { status: 404 });
-    store.accounts.splice(idx, 1);
-    for (const sch of store.schedules) {
+    ws.accounts.splice(idx, 1);
+    for (const sch of ws.schedules) {
       sch.accountIds = sch.accountIds.filter((aid) => aid !== id);
     }
     return new NextResponse(null, { status: 204 });
   }
 
+  // Real YouTube Channel Video Management (List, Edit, Delete)
+  if (method === "GET" && route === "/youtube/videos") {
+    if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    const token = await getValidAccessToken(req, session.id);
+    if (!token) return NextResponse.json({ error: "YouTube OAuth token missing. Reconnect Google." }, { status: 401 });
+
+    const chRes = await fetchWithTimeout(
+      "https://www.googleapis.com/youtube/v3/channels?part=contentDetails&mine=true",
+      { headers: { Authorization: `Bearer ${token}` } }
+    );
+    if (!chRes.ok) {
+      return NextResponse.json({ error: "Failed to read YouTube channel details" }, { status: chRes.status });
+    }
+    const chData = (await chRes.json()) as {
+      items?: Array<{ contentDetails?: { relatedPlaylists?: { uploads?: string } } }>;
+    };
+    const uploadsId = chData.items?.[0]?.contentDetails?.relatedPlaylists?.uploads;
+    if (!uploadsId) return NextResponse.json({ videos: [] });
+
+    const plRes = await fetchWithTimeout(
+      `https://www.googleapis.com/youtube/v3/playlistItems?part=contentDetails&maxResults=25&playlistId=${encodeURIComponent(uploadsId)}`,
+      { headers: { Authorization: `Bearer ${token}` } }
+    );
+    if (!plRes.ok) return NextResponse.json({ videos: [] });
+    const plData = (await plRes.json()) as {
+      items?: Array<{ contentDetails?: { videoId?: string } }>;
+    };
+    const ids = (plData.items || [])
+      .map((i) => i.contentDetails?.videoId)
+      .filter((v): v is string => Boolean(v));
+    if (ids.length === 0) return NextResponse.json({ videos: [] });
+
+    const vidRes = await fetchWithTimeout(
+      `https://www.googleapis.com/youtube/v3/videos?part=snippet,statistics,status,contentDetails&id=${encodeURIComponent(ids.join(","))}`,
+      { headers: { Authorization: `Bearer ${token}` } }
+    );
+    if (!vidRes.ok) return NextResponse.json({ videos: [] });
+    const vidData = await vidRes.json();
+    return NextResponse.json({ videos: vidData.items || [] });
+  }
+
+  if (method === "PATCH" && route.startsWith("/youtube/videos/")) {
+    if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    const token = await getValidAccessToken(req, session.id);
+    if (!token) return NextResponse.json({ error: "YouTube OAuth token missing. Reconnect Google." }, { status: 401 });
+    const videoId = route.slice("/youtube/videos/".length);
+    const body = (await req.json().catch(() => ({}))) as {
+      title?: string;
+      description?: string;
+      tags?: string[];
+      categoryId?: string;
+      privacyStatus?: "public" | "private" | "unlisted";
+    };
+
+    const payload: Record<string, unknown> = { id: videoId };
+    const parts: string[] = [];
+    if (body.title !== undefined || body.description !== undefined || body.tags !== undefined) {
+      parts.push("snippet");
+      payload.snippet = {
+        title: body.title,
+        description: body.description ?? "",
+        tags: body.tags,
+        categoryId: body.categoryId || "22",
+      };
+    }
+    if (body.privacyStatus) {
+      parts.push("status");
+      payload.status = { privacyStatus: body.privacyStatus };
+    }
+    if (parts.length === 0) {
+      return NextResponse.json({ error: "Nothing to update" }, { status: 400 });
+    }
+
+    const ytRes = await fetchWithTimeout(
+      `https://www.googleapis.com/youtube/v3/videos?part=${parts.join(",")}`,
+      {
+        method: "PUT",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(payload),
+      }
+    );
+    const data = await ytRes.json().catch(() => ({}));
+    if (!ytRes.ok) {
+      return NextResponse.json(
+        { error: data?.error?.message || "Failed to update YouTube video" },
+        { status: ytRes.status }
+      );
+    }
+    return NextResponse.json({ video: data });
+  }
+
+  if (method === "DELETE" && route.startsWith("/youtube/videos/")) {
+    if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    const token = await getValidAccessToken(req, session.id);
+    if (!token) return NextResponse.json({ error: "YouTube OAuth token missing. Reconnect Google." }, { status: 401 });
+    const videoId = route.slice("/youtube/videos/".length);
+
+    const ytRes = await fetchWithTimeout(
+      `https://www.googleapis.com/youtube/v3/videos?id=${encodeURIComponent(videoId)}`,
+      {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` },
+      }
+    );
+    if (!ytRes.ok) {
+      const data = await ytRes.json().catch(() => ({}));
+      return NextResponse.json(
+        { error: data?.error?.message || "Failed to delete YouTube video" },
+        { status: ytRes.status }
+      );
+    }
+    return new NextResponse(null, { status: 204 });
+  }
+
   if (method === "GET" && route === "/schedules") {
-    return NextResponse.json({ schedules: store.schedules });
+    return NextResponse.json({ schedules: ws.schedules }, { headers: { "Cache-Control": "no-store" } });
   }
 
   if (method === "POST" && route === "/schedules") {
+    if (!session) {
+      return NextResponse.json({ error: "Please sign in with Google first" }, { status: 401 });
+    }
     const body = (await req.json().catch(() => ({}))) as Partial<ScheduledPost> & {
       scheduledFor?: string;
     };
@@ -559,7 +777,7 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
     }
     const accountIds = Array.isArray(body.accountIds) ? body.accountIds : [];
     const matched = accountIds
-      .map((id) => store.accounts.find((a) => a.id === id))
+      .map((id) => ws.accounts.find((a) => a.id === id))
       .filter((a): a is ConnectedAccount => Boolean(a));
     const platforms =
       matched.length > 0
@@ -579,13 +797,13 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
       status: "scheduled",
       createdAt: new Date().toISOString(),
     };
-    store.schedules.unshift(created);
+    ws.schedules.unshift(created);
     return NextResponse.json({ schedule: created }, { status: 201 });
   }
 
   if (method === "POST" && route.startsWith("/schedules/") && route.endsWith("/publish")) {
     const id = route.slice("/schedules/".length, -"/publish".length);
-    const sch = store.schedules.find((s) => s.id === id);
+    const sch = ws.schedules.find((s) => s.id === id);
     if (!sch) return NextResponse.json({ error: "Scheduled item not found" }, { status: 404 });
     sch.status = "published";
     sch.publishedAt = new Date().toISOString();
@@ -594,7 +812,7 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
 
   if (method === "PATCH" && route.startsWith("/schedules/")) {
     const id = route.slice("/schedules/".length);
-    const sch = store.schedules.find((s) => s.id === id);
+    const sch = ws.schedules.find((s) => s.id === id);
     if (!sch) return NextResponse.json({ error: "Scheduled item not found" }, { status: 404 });
     const body = (await req.json().catch(() => ({}))) as Partial<ScheduledPost>;
     if (body.title) sch.title = body.title;
@@ -607,9 +825,9 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
 
   if (method === "DELETE" && route.startsWith("/schedules/")) {
     const id = route.slice("/schedules/".length);
-    const idx = store.schedules.findIndex((s) => s.id === id);
+    const idx = ws.schedules.findIndex((s) => s.id === id);
     if (idx < 0) return NextResponse.json({ error: "Scheduled item not found" }, { status: 404 });
-    store.schedules.splice(idx, 1);
+    ws.schedules.splice(idx, 1);
     return new NextResponse(null, { status: 204 });
   }
 

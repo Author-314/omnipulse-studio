@@ -15,6 +15,16 @@ const SESSION_COOKIE = "omnipulse_session";
 const STATE_COOKIE = "omnipulse_oauth_state";
 const SESSION_TTL_SEC = 60 * 60 * 24 * 7;
 
+const YOUTUBE_SCOPES = [
+  "openid",
+  "email",
+  "profile",
+  "https://www.googleapis.com/auth/youtube",
+  "https://www.googleapis.com/auth/youtube.upload",
+  "https://www.googleapis.com/auth/youtube.force-ssl",
+  "https://www.googleapis.com/auth/yt-analytics.readonly",
+].join(" ");
+
 function parseCookies(header?: string): Record<string, string> {
   const out: Record<string, string> = {};
   if (!header) return out;
@@ -109,9 +119,10 @@ export function createAuthRouter(env: AppEnv) {
       client_id: env.GOOGLE_CLIENT_ID,
       redirect_uri: redirectUri,
       response_type: "code",
-      scope: "openid email profile https://www.googleapis.com/auth/youtube.readonly",
+      scope: YOUTUBE_SCOPES,
       access_type: "offline",
-      prompt: "select_account",
+      include_granted_scopes: "true",
+      prompt: "consent select_account",
       state,
     });
     return res.redirect(`https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`);
