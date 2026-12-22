@@ -15,7 +15,6 @@ import {
   Users,
 } from "lucide-react";
 import { apiFetch, type AuthSessionResponse, type AuthUser } from "@/lib/api";
-import { defaultInsightsAdapter } from "@/lib/insights/adapter";
 
 const PRIMARY_NAV = [
   { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard, match: (p: string) => p.startsWith("/dashboard") },
@@ -24,8 +23,6 @@ const PRIMARY_NAV = [
   { href: "/accounts", label: "Accounts", icon: Users, match: (p: string) => p.startsWith("/accounts") },
   { href: "/how-to", label: "API Guide", icon: BookOpen, match: (p: string) => p.startsWith("/how-to") },
 ];
-
-const CHANNEL = defaultInsightsAdapter.getInsights("28d").channel;
 
 export function StudioShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -52,8 +49,8 @@ export function StudioShell({ children }: { children: React.ReactNode }) {
     return <>{children}</>;
   }
 
-  const displayName = user?.name || CHANNEL.name;
-  const displaySub = user?.email || CHANNEL.handle;
+  const displayName = user?.name || "OmniPulse Creator";
+  const displaySub = user?.email || "Not signed in";
   const initials = displayName
     .split(" ")
     .map((w) => w[0])

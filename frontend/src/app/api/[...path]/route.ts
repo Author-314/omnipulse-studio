@@ -57,17 +57,11 @@ interface ScheduledPost {
   createdAt: string;
 }
 
-interface UserWorkspace {
-  accounts: ConnectedAccount[];
-  schedules: ScheduledPost[];
-  tokens?: OAuthTokens;
-  lastSyncedAt: number;
-  deltaSinceLastSync: number;
-}
-
 const SESSION_COOKIE = "omnipulse_session";
 const STATE_COOKIE = "omnipulse_oauth_state";
 const TOKEN_COOKIE = "omnipulse_yt_token";
+const ACCOUNTS_COOKIE = "omnipulse_accounts";
+const SCHEDULES_COOKIE = "omnipulse_schedules";
 const SESSION_TTL_SEC = 60 * 60 * 24 * 7;
 const INTERVAL_SEC = 90;
 
@@ -81,38 +75,10 @@ const YOUTUBE_SCOPES = [
   "https://www.googleapis.com/auth/yt-analytics.readonly",
 ].join(" ");
 
-const globalStore = globalThis as unknown as {
-  __omnipulseWorkspaces?: {
-    byUser: Record<string, UserWorkspace>;
-    sessionSecret: string;
-  };
-};
-
-function getGlobalStore() {
-  if (!globalStore.__omnipulseWorkspaces) {
-    globalStore.__omnipulseWorkspaces = {
-      byUser: {},
-      sessionSecret: process.env.SESSION_SECRET || crypto.randomBytes(32).toString("hex"),
-    };
-  }
-  return globalStore.__omnipulseWorkspaces;
-}
-
-function getWorkspace(userId: string): UserWorkspace {
-  const store = getGlobalStore();
-  if (!store.byUser[userId]) {
-    store.byUser[userId] = {
-      accounts: [],
-      schedules: [],
-      lastSyncedAt: Date.now(),
-      deltaSinceLastSync: 0,
-    };
-  }
-  return store.byUser[userId];
-}
+const fallbackSecret = crypto.randomBytes(32).toString("hex");
 
 function getSecret(): string {
-  return process.env.SESSION_SECRET || getGlobalStore().sessionSecret;
+  return process.env.SESSION_SECRET || fallbackSecret;
 }
 
 function signToken(payload: object, secret: string): string {
@@ -163,6 +129,50 @@ function readTokenCookie(req: NextRequest): OAuthTokens | null {
   return verifyToken<OAuthTokens>(raw, getSecret());
 }
 
+function readAccountsCookie(req: NextRequest, userId: string): ConnectedAccount[] {
+  const raw = req.cookies.get(ACCOUNTS_COOKIE)?.value;
+  const parsed = verifyToken<{ uid: string; items: ConnectedAccount[] }>(raw, getSecret());
+  if (!parsed || parsed.uid !== userId || !Array.isArray(parsed.items)) return [];
+  return parsed.items;
+}
+
+function writeAccountsCookie(
+  res: NextResponse,
+  userId: string,
+  items: ConnectedAccount[],
+  req: NextRequest
+) {
+  setHttpCookie(
+    res,
+    ACCOUNTS_COOKIE,
+    signToken({ uid: userId, items: items.slice(0, 12) }, getSecret()),
+    SESSION_TTL_SEC,
+    req
+  );
+}
+
+function readSchedulesCookie(req: NextRequest, userId: string): ScheduledPost[] {
+  const raw = req.cookies.get(SCHEDULES_COOKIE)?.value;
+  const parsed = verifyToken<{ uid: string; items: ScheduledPost[] }>(raw, getSecret());
+  if (!parsed || parsed.uid !== userId || !Array.isArray(parsed.items)) return [];
+  return parsed.items;
+}
+
+function writeSchedulesCookie(
+  res: NextResponse,
+  userId: string,
+  items: ScheduledPost[],
+  req: NextRequest
+) {
+  setHttpCookie(
+    res,
+    SCHEDULES_COOKIE,
+    signToken({ uid: userId, items: items.slice(0, 12) }, getSecret()),
+    SESSION_TTL_SEC,
+    req
+  );
+}
+
 function setHttpCookie(
   res: NextResponse,
   name: string,
@@ -192,14 +202,14 @@ async function fetchWithTimeout(url: string, init?: RequestInit, ms = 8000): Pro
   }
 }
 
-async function getValidAccessToken(req: NextRequest, userId: string): Promise<string | null> {
-  const ws = getWorkspace(userId);
-  const tokens = ws.tokens || readTokenCookie(req);
-  if (!tokens) return null;
+async function getValidAccessToken(
+  req: NextRequest
+): Promise<{ token: string | null; refreshed?: OAuthTokens }> {
+  const tokens = readTokenCookie(req);
+  if (!tokens) return { token: null };
 
   if (tokens.accessToken && tokens.expiresAt > Date.now() + 60_000) {
-    ws.tokens = tokens;
-    return tokens.accessToken;
+    return { token: tokens.accessToken };
   }
 
   if (tokens.refreshToken && isGoogleConfigured()) {
@@ -217,29 +227,44 @@ async function getValidAccessToken(req: NextRequest, userId: string): Promise<st
       if (res.ok) {
         const data = (await res.json()) as { access_token?: string; expires_in?: number };
         if (data.access_token) {
-          ws.tokens = {
+          const updated: OAuthTokens = {
             ...tokens,
             accessToken: data.access_token,
             expiresAt: Date.now() + (data.expires_in || 3600) * 1000,
           };
-          return data.access_token;
+          return { token: data.access_token, refreshed: updated };
         }
       }
     } catch {
-      return null;
+      return { token: null };
     }
   }
-  return tokens.accessToken || null;
+  return { token: tokens.accessToken || null };
 }
 
-async function syncRealYouTubeChannel(accessToken: string, ws: UserWorkspace): Promise<boolean> {
+async function fetchRealYouTubeChannels(
+  accessToken: string,
+  existing: ConnectedAccount[]
+): Promise<{ accounts: ConnectedAccount[]; synced: boolean; error?: string }> {
+  const accounts = [...existing];
   try {
     const ytRes = await fetchWithTimeout(
-      "https://www.googleapis.com/youtube/v3/channels?part=snippet,statistics,contentDetails&mine=true",
+      "https://www.googleapis.com/youtube/v3/channels?part=snippet,statistics&mine=true",
       { headers: { Authorization: `Bearer ${accessToken}` } },
       7000
     );
-    if (!ytRes.ok) return false;
+    if (!ytRes.ok) {
+      const errJson = (await ytRes.json().catch(() => ({}))) as {
+        error?: { message?: string };
+      };
+      return {
+        accounts,
+        synced: false,
+        error:
+          errJson?.error?.message ||
+          `YouTube Data API returned HTTP ${ytRes.status}. Make sure YouTube Data API v3 is enabled in Google Cloud Console.`,
+      };
+    }
     const ytJson = (await ytRes.json()) as {
       items?: Array<{
         id: string;
@@ -252,63 +277,61 @@ async function syncRealYouTubeChannel(accessToken: string, ws: UserWorkspace): P
       }>;
     };
     const items = ytJson.items || [];
-    if (items.length === 0) return false;
+    if (items.length === 0) {
+      return {
+        accounts,
+        synced: true,
+        error: "No YouTube channel found on this Google account yet.",
+      };
+    }
 
     const nowIso = new Date().toISOString();
-    let totalDelta = 0;
-
     for (const ch of items) {
       if (!ch.id) continue;
       const followers = Number(ch.statistics?.subscriberCount || 0);
       const totalViews = Number(ch.statistics?.viewCount || 0);
       const videoCount = Number(ch.statistics?.videoCount || 0);
-      const existing = ws.accounts.find((a) => a.externalId === ch.id);
+      const idx = accounts.findIndex((a) => a.externalId === ch.id);
 
-      if (existing) {
-        const viewDiff = Math.max(0, totalViews - existing.totalViews);
-        totalDelta += viewDiff;
-        existing.displayName = ch.snippet?.title || existing.displayName;
-        existing.handle = ch.snippet?.customUrl || existing.handle;
-        existing.followers = followers;
-        existing.totalViews = totalViews;
-        existing.videoCount = videoCount;
-        existing.viewsLast48h = totalViews === 0 ? 0 : Math.min(totalViews, existing.viewsLast48h + viewDiff);
-        existing.liveViewsPerMin = viewDiff > 0 ? Math.round(viewDiff / 1.5) : 0;
-        existing.lastSyncedAt = nowIso;
+      const updatedAcc: ConnectedAccount = {
+        id: idx >= 0 ? accounts[idx].id : `acc_yt_${ch.id.slice(0, 10)}`,
+        platform: "youtube",
+        handle: ch.snippet?.customUrl || `@${(ch.snippet?.title || "channel").replace(/\s+/g, "")}`,
+        displayName: ch.snippet?.title || "YouTube Channel",
+        externalId: ch.id,
+        status: idx >= 0 ? accounts[idx].status : "live",
+        followers,
+        totalViews,
+        videoCount,
+        viewsLast48h: 0,
+        liveViewsPerMin: 0,
+        engagementRatePct: 0,
+        permissions: ["upload", "edit", "delete", "analytics"],
+        lastSyncedAt: nowIso,
+      };
+
+      if (idx >= 0) {
+        accounts[idx] = updatedAcc;
       } else {
-        ws.accounts.unshift({
-          id: `acc_yt_${ch.id.slice(0, 10)}`,
-          platform: "youtube",
-          handle: ch.snippet?.customUrl || `@${(ch.snippet?.title || "channel").replace(/\s+/g, "")}`,
-          displayName: ch.snippet?.title || "YouTube Channel",
-          externalId: ch.id,
-          status: "live",
-          followers,
-          totalViews,
-          videoCount,
-          viewsLast48h: 0,
-          liveViewsPerMin: 0,
-          engagementRatePct: 0,
-          permissions: ["upload", "edit", "delete", "analytics"],
-          lastSyncedAt: nowIso,
-        });
+        accounts.unshift(updatedAcc);
       }
     }
-
-    ws.lastSyncedAt = Date.now();
-    ws.deltaSinceLastSync = totalDelta;
-    return true;
-  } catch {
-    return false;
+    return { accounts, synced: true };
+  } catch (e) {
+    return {
+      accounts,
+      synced: false,
+      error: e instanceof Error ? e.message : "Failed to sync YouTube channel",
+    };
   }
 }
 
-function buildPulse(ws: UserWorkspace, accountId = "all") {
+function buildPulse(accounts: ConnectedAccount[], accountId = "all") {
   const filtered =
     accountId && accountId !== "all"
-      ? ws.accounts.filter((a) => a.id === accountId)
-      : ws.accounts;
-  const active = filtered.length > 0 ? filtered : ws.accounts;
+      ? accounts.filter((a) => a.id === accountId)
+      : accounts;
+  const active = filtered.length > 0 ? filtered : accounts;
 
   const byPlatform: Record<Platform, { views48h: number; delta: number; accounts: number }> = {
     youtube: { views48h: 0, delta: 0, accounts: 0 },
@@ -339,7 +362,6 @@ function buildPulse(ws: UserWorkspace, accountId = "all") {
     };
   });
 
-  // Never fabricate traffic sources when there are 0 views
   const liveSources =
     totalLiveViews48h > 0
       ? ([
@@ -392,15 +414,15 @@ function buildPulse(ws: UserWorkspace, accountId = "all") {
       : [];
 
   return {
-    syncedAt: new Date(ws.lastSyncedAt).toISOString(),
+    syncedAt: new Date(now).toISOString(),
     nextSyncAt: new Date(now + INTERVAL_SEC * 1000).toISOString(),
     intervalSec: INTERVAL_SEC,
     totalLiveViews48h,
-    deltaSinceLastSync: ws.deltaSinceLastSync,
+    deltaSinceLastSync: 0,
     byPlatform,
     buckets60m,
     liveSources,
-    activeAccounts: ws.accounts,
+    activeAccounts: accounts,
   };
 }
 
@@ -413,7 +435,7 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
     return NextResponse.json({
       status: "ok",
       service: "omnipulse-vercel-api",
-      storageMode: "serverless-memory",
+      storageMode: "signed-cookie",
       syncIntervalSec: INTERVAL_SEC,
       googleConfigured: isGoogleConfigured(),
     });
@@ -512,17 +534,16 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
         picture?: string;
       };
 
-      const ws = getWorkspace(profile.sub);
+      const prevTokens = readTokenCookie(req);
       const oauthTokens: OAuthTokens = {
         accessToken: tokenData.access_token,
-        refreshToken: tokenData.refresh_token || ws.tokens?.refreshToken,
+        refreshToken: tokenData.refresh_token || prevTokens?.refreshToken,
         expiresAt: Date.now() + (tokenData.expires_in || 3600) * 1000,
         scope: tokenData.scope || YOUTUBE_SCOPES,
       };
-      ws.tokens = oauthTokens;
 
-      // Fetch real YouTube channel data for this signed-in user (0 subs/views stays 0)
-      await syncRealYouTubeChannel(tokenData.access_token, ws);
+      const existingAccounts = readAccountsCookie(req, profile.sub);
+      const ytResult = await fetchRealYouTubeChannels(tokenData.access_token, existingAccounts);
 
       const sessionUser: SessionUser = {
         id: profile.sub,
@@ -534,10 +555,11 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
         exp: Date.now() + SESSION_TTL_SEC * 1000,
       };
 
-      const res = NextResponse.redirect(`${origin}/dashboard`);
+      const res = NextResponse.redirect(`${origin}/accounts`);
       setHttpCookie(res, STATE_COOKIE, "", 0, req);
       setHttpCookie(res, SESSION_COOKIE, signToken(sessionUser, getSecret()), SESSION_TTL_SEC, req);
       setHttpCookie(res, TOKEN_COOKIE, signToken(oauthTokens, getSecret()), SESSION_TTL_SEC, req);
+      writeAccountsCookie(res, profile.sub, ytResult.accounts, req);
       return res;
     } catch {
       return NextResponse.redirect(`${origin}/?auth=oauth_error`);
@@ -551,39 +573,61 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
     return res;
   }
 
-  // All studio routes below are strictly scoped to the signed-in user (no shared fake data)
   const session = readSession(req);
-  const ws = session ? getWorkspace(session.id) : { accounts: [], schedules: [], lastSyncedAt: Date.now(), deltaSinceLastSync: 0 };
-
-  // Auto-sync real YouTube channel if user is signed in and serverless cold-started
-  if (session && ws.accounts.length === 0) {
-    const token = await getValidAccessToken(req, session.id);
-    if (token) {
-      await syncRealYouTubeChannel(token, ws);
-    }
-  }
+  let accounts = session ? readAccountsCookie(req, session.id) : [];
+  let schedules = session ? readSchedulesCookie(req, session.id) : [];
 
   if (method === "GET" && route === "/live/pulse") {
     const accountId = req.nextUrl.searchParams.get("accountId") || "all";
-    return NextResponse.json(buildPulse(ws, accountId), {
+    return NextResponse.json(buildPulse(accounts, accountId), {
       headers: { "Cache-Control": "no-store" },
     });
   }
 
   if (method === "POST" && route === "/live/sync") {
+    let youtubeSyncError: string | undefined;
+    let refreshedTokens: OAuthTokens | undefined;
     if (session) {
-      const token = await getValidAccessToken(req, session.id);
+      const { token, refreshed } = await getValidAccessToken(req);
+      refreshedTokens = refreshed;
       if (token) {
-        await syncRealYouTubeChannel(token, ws);
-      } else {
-        ws.lastSyncedAt = Date.now();
+        const yt = await fetchRealYouTubeChannels(token, accounts);
+        accounts = yt.accounts;
+        youtubeSyncError = yt.error;
       }
     }
-    return NextResponse.json(buildPulse(ws, "all"));
+    const res = NextResponse.json(
+      { ...buildPulse(accounts, "all"), youtubeSyncError },
+      { headers: { "Cache-Control": "no-store" } }
+    );
+    if (session) writeAccountsCookie(res, session.id, accounts, req);
+    if (refreshedTokens) {
+      setHttpCookie(res, TOKEN_COOKIE, signToken(refreshedTokens, getSecret()), SESSION_TTL_SEC, req);
+    }
+    return res;
   }
 
   if (method === "GET" && route === "/accounts") {
-    return NextResponse.json({ accounts: ws.accounts }, { headers: { "Cache-Control": "no-store" } });
+    let youtubeSyncError: string | undefined;
+    let refreshedTokens: OAuthTokens | undefined;
+    if (session) {
+      const { token, refreshed } = await getValidAccessToken(req);
+      refreshedTokens = refreshed;
+      if (token) {
+        const yt = await fetchRealYouTubeChannels(token, accounts);
+        accounts = yt.accounts;
+        youtubeSyncError = yt.error;
+      }
+    }
+    const res = NextResponse.json(
+      { accounts, youtubeSyncError },
+      { headers: { "Cache-Control": "no-store" } }
+    );
+    if (session) writeAccountsCookie(res, session.id, accounts, req);
+    if (refreshedTokens) {
+      setHttpCookie(res, TOKEN_COOKIE, signToken(refreshedTokens, getSecret()), SESSION_TTL_SEC, req);
+    }
+    return res;
   }
 
   if (method === "POST" && route === "/accounts") {
@@ -606,18 +650,22 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
       status: "live",
       followers: Math.max(0, Number(body.followers) || 0),
       totalViews: Math.max(0, Number(body.totalViews) || 0),
+      videoCount: Math.max(0, Number(body.videoCount) || 0),
       viewsLast48h: Math.max(0, Number(body.viewsLast48h) || 0),
       liveViewsPerMin: 0,
       engagementRatePct: 0,
       lastSyncedAt: new Date().toISOString(),
     };
-    ws.accounts.push(created);
-    return NextResponse.json({ account: created }, { status: 201 });
+    accounts = [...accounts, created];
+    const res = NextResponse.json({ account: created }, { status: 201 });
+    writeAccountsCookie(res, session.id, accounts, req);
+    return res;
   }
 
   if (method === "PATCH" && route.startsWith("/accounts/")) {
+    if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     const id = route.slice("/accounts/".length);
-    const acc = ws.accounts.find((a) => a.id === id);
+    const acc = accounts.find((a) => a.id === id);
     if (!acc) return NextResponse.json({ error: "Account not found" }, { status: 404 });
     const body = (await req.json().catch(() => ({}))) as Partial<ConnectedAccount>;
     if (body.displayName) acc.displayName = body.displayName;
@@ -626,24 +674,32 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
     if (body.status === "paused" || body.status === "live") {
       acc.status = body.status;
     }
-    return NextResponse.json({ account: acc });
+    const res = NextResponse.json({ account: acc });
+    writeAccountsCookie(res, session.id, accounts, req);
+    return res;
   }
 
   if (method === "DELETE" && route.startsWith("/accounts/")) {
+    if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     const id = route.slice("/accounts/".length);
-    const idx = ws.accounts.findIndex((a) => a.id === id);
-    if (idx < 0) return NextResponse.json({ error: "Account not found" }, { status: 404 });
-    ws.accounts.splice(idx, 1);
-    for (const sch of ws.schedules) {
-      sch.accountIds = sch.accountIds.filter((aid) => aid !== id);
+    const nextAccounts = accounts.filter((a) => a.id !== id);
+    if (nextAccounts.length === accounts.length) {
+      return NextResponse.json({ error: "Account not found" }, { status: 404 });
     }
-    return new NextResponse(null, { status: 204 });
+    const nextSchedules = schedules.map((s) => ({
+      ...s,
+      accountIds: s.accountIds.filter((aid) => aid !== id),
+    }));
+    const res = new NextResponse(null, { status: 204 });
+    writeAccountsCookie(res, session.id, nextAccounts, req);
+    writeSchedulesCookie(res, session.id, nextSchedules, req);
+    return res;
   }
 
   // Real YouTube Channel Video Management (List, Edit, Delete)
   if (method === "GET" && route === "/youtube/videos") {
     if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    const token = await getValidAccessToken(req, session.id);
+    const { token } = await getValidAccessToken(req);
     if (!token) return NextResponse.json({ error: "YouTube OAuth token missing. Reconnect Google." }, { status: 401 });
 
     const chRes = await fetchWithTimeout(
@@ -683,7 +739,7 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
 
   if (method === "PATCH" && route.startsWith("/youtube/videos/")) {
     if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    const token = await getValidAccessToken(req, session.id);
+    const { token } = await getValidAccessToken(req);
     if (!token) return NextResponse.json({ error: "YouTube OAuth token missing. Reconnect Google." }, { status: 401 });
     const videoId = route.slice("/youtube/videos/".length);
     const body = (await req.json().catch(() => ({}))) as {
@@ -736,7 +792,7 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
 
   if (method === "DELETE" && route.startsWith("/youtube/videos/")) {
     if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    const token = await getValidAccessToken(req, session.id);
+    const { token } = await getValidAccessToken(req);
     if (!token) return NextResponse.json({ error: "YouTube OAuth token missing. Reconnect Google." }, { status: 401 });
     const videoId = route.slice("/youtube/videos/".length);
 
@@ -758,7 +814,7 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
   }
 
   if (method === "GET" && route === "/schedules") {
-    return NextResponse.json({ schedules: ws.schedules }, { headers: { "Cache-Control": "no-store" } });
+    return NextResponse.json({ schedules }, { headers: { "Cache-Control": "no-store" } });
   }
 
   if (method === "POST" && route === "/schedules") {
@@ -777,7 +833,7 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
     }
     const accountIds = Array.isArray(body.accountIds) ? body.accountIds : [];
     const matched = accountIds
-      .map((id) => ws.accounts.find((a) => a.id === id))
+      .map((id) => accounts.find((a) => a.id === id))
       .filter((a): a is ConnectedAccount => Boolean(a));
     const platforms =
       matched.length > 0
@@ -797,22 +853,28 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
       status: "scheduled",
       createdAt: new Date().toISOString(),
     };
-    ws.schedules.unshift(created);
-    return NextResponse.json({ schedule: created }, { status: 201 });
+    schedules = [created, ...schedules];
+    const res = NextResponse.json({ schedule: created }, { status: 201 });
+    writeSchedulesCookie(res, session.id, schedules, req);
+    return res;
   }
 
   if (method === "POST" && route.startsWith("/schedules/") && route.endsWith("/publish")) {
+    if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     const id = route.slice("/schedules/".length, -"/publish".length);
-    const sch = ws.schedules.find((s) => s.id === id);
+    const sch = schedules.find((s) => s.id === id);
     if (!sch) return NextResponse.json({ error: "Scheduled item not found" }, { status: 404 });
     sch.status = "published";
     sch.publishedAt = new Date().toISOString();
-    return NextResponse.json({ schedule: sch });
+    const res = NextResponse.json({ schedule: sch });
+    writeSchedulesCookie(res, session.id, schedules, req);
+    return res;
   }
 
   if (method === "PATCH" && route.startsWith("/schedules/")) {
+    if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     const id = route.slice("/schedules/".length);
-    const sch = ws.schedules.find((s) => s.id === id);
+    const sch = schedules.find((s) => s.id === id);
     if (!sch) return NextResponse.json({ error: "Scheduled item not found" }, { status: 404 });
     const body = (await req.json().catch(() => ({}))) as Partial<ScheduledPost>;
     if (body.title) sch.title = body.title;
@@ -820,15 +882,21 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
     if (body.hashtags !== undefined) sch.hashtags = body.hashtags;
     if (body.scheduledAt) sch.scheduledAt = body.scheduledAt;
     if (body.status) sch.status = body.status;
-    return NextResponse.json({ schedule: sch });
+    const res = NextResponse.json({ schedule: sch });
+    writeSchedulesCookie(res, session.id, schedules, req);
+    return res;
   }
 
   if (method === "DELETE" && route.startsWith("/schedules/")) {
+    if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     const id = route.slice("/schedules/".length);
-    const idx = ws.schedules.findIndex((s) => s.id === id);
-    if (idx < 0) return NextResponse.json({ error: "Scheduled item not found" }, { status: 404 });
-    ws.schedules.splice(idx, 1);
-    return new NextResponse(null, { status: 204 });
+    const nextSchedules = schedules.filter((s) => s.id !== id);
+    if (nextSchedules.length === schedules.length) {
+      return NextResponse.json({ error: "Scheduled item not found" }, { status: 404 });
+    }
+    const res = new NextResponse(null, { status: 204 });
+    writeSchedulesCookie(res, session.id, nextSchedules, req);
+    return res;
   }
 
   return NextResponse.json({ error: `Route not found: ${method} /api${route}` }, { status: 404 });

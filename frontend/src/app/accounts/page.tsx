@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Pause, Play, Plus, RefreshCw, ShieldCheck, Trash2, Youtube } from "lucide-react";
+import { AlertCircle, Pause, Play, Plus, RefreshCw, ShieldCheck, Trash2, Youtube } from "lucide-react";
 import { API_BASE, PLATFORM_META, apiFetch, fmtCompact, type Platform } from "@/lib/api";
 
 interface SocialAccount {
@@ -30,11 +30,13 @@ export default function AccountsPage() {
   const [externalId, setExternalId] = useState("");
   const [followers, setFollowers] = useState("0");
   const [error, setError] = useState("");
+  const [ytNotice, setYtNotice] = useState("");
 
   const load = async () => {
     try {
-      const res = await apiFetch<{ accounts: SocialAccount[] }>("/api/accounts");
+      const res = await apiFetch<{ accounts: SocialAccount[]; youtubeSyncError?: string }>("/api/accounts");
       setAccounts(res.accounts);
+      setYtNotice(res.youtubeSyncError || "");
       setError("");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to load accounts");
@@ -50,7 +52,8 @@ export default function AccountsPage() {
   const handleSync = async () => {
     setSyncing(true);
     try {
-      await apiFetch("/api/live/sync", { method: "POST" });
+      const res = await apiFetch<{ youtubeSyncError?: string }>("/api/live/sync", { method: "POST" });
+      if (res.youtubeSyncError) setYtNotice(res.youtubeSyncError);
       await load();
     } finally {
       setSyncing(false);
@@ -121,6 +124,15 @@ export default function AccountsPage() {
         </span>
       </div>
 
+      {ytNotice && (
+        <div className="rounded-xl bg-amber-500/10 border border-amber-500/30 px-4 py-3 text-xs text-amber-200 flex items-start gap-2.5">
+          <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+          <span>
+            <strong>YouTube Sync Status:</strong> {ytNotice}
+          </span>
+        </div>
+      )}
+
       {error && (
         <div className="rounded-xl bg-rose-500/10 border border-rose-500/30 px-4 py-3 text-xs text-rose-300">
           {error}
@@ -181,8 +193,7 @@ export default function AccountsPage() {
           <div className="font-display text-lg font-semibold">No connected accounts yet</div>
           <p className="text-xs text-slate-400 max-w-md mx-auto leading-relaxed">
             Click <strong>Connect YouTube (Full Access)</strong> above to sign in with Google and
-            automatically import your real YouTube channel (or create a YouTube channel on your
-            Google account first if it doesn&apos;t have one yet).
+            automatically import your real YouTube channel, or add an account manually above.
           </p>
         </div>
       ) : (
