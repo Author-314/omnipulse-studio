@@ -68,44 +68,46 @@ export function StudioShell({ children }: { children: React.ReactNode }) {
   };
 
   return (
-    <div className="min-h-screen bg-[#0f0f0f] text-white flex flex-col">
-      <header className="fixed top-0 inset-x-0 z-40 h-14 bg-[#0f0f0f]/95 backdrop-blur-md border-b border-white/[0.08] px-4 flex items-center justify-between gap-3">
+    <div className="min-h-screen bg-[#06070a] text-white flex flex-col">
+      <div className="fixed top-0 inset-x-0 z-50 h-[2px] bg-gradient-to-r from-[#7c6df6] via-[#38bdf8] to-[#fb7185]" />
+
+      <header className="fixed top-[2px] inset-x-0 z-40 h-14 bg-[#06070a]/85 backdrop-blur-xl border-b border-white/[0.08] px-4 flex items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <button
             type="button"
             onClick={() => setSidebarExpanded((v) => !v)}
             aria-label="Toggle navigation menu"
             title="Toggle navigation menu"
-            className="p-2 rounded-full hover:bg-[#2a2a2a] text-neutral-300 hover:text-white transition"
+            className="p-2 rounded-full hover:bg-white/[0.08] text-slate-300 hover:text-white transition"
           >
             <Menu className="w-5 h-5" />
           </button>
           <Link href="/dashboard" className="flex items-center gap-2.5 font-semibold tracking-tight group">
-            <span className="h-7 w-7 rounded-lg bg-[#7e7bf6] flex items-center justify-center shadow-sm shadow-[#7e7bf6]/30 group-hover:brightness-110 transition">
+            <span className="h-7 w-7 rounded-lg bg-gradient-to-br from-[#7c6df6] via-[#6366f1] to-[#38bdf8] flex items-center justify-center shadow-md shadow-[#7c6df6]/30 group-hover:brightness-110 transition">
               <Radio className="w-4 h-4 text-white" />
             </span>
-            <span className="text-[15px] text-white">OmniPulse Studio</span>
+            <span className="font-display text-[15px] font-bold text-white">OmniPulse Studio</span>
           </Link>
         </div>
 
         <div className="flex items-center gap-2.5">
           <Link
             href="/scheduler"
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-medium bg-[#7e7bf6] text-white hover:bg-[#6e6be8] transition"
+            className="btn-aurora inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold"
           >
             <Plus className="w-3.5 h-3.5" />
-            Create
+            New Drop
           </Link>
 
           <Link
             href="/accounts"
             title={`${displayName} (${displaySub})`}
-            className="flex items-center gap-2 pl-1 pr-3 py-1 rounded-full bg-[#1b1b1b] border border-white/10 hover:bg-[#262626] transition"
+            className="flex items-center gap-2 pl-1 pr-3 py-1 rounded-full bg-white/[0.04] border border-white/10 hover:bg-white/[0.08] transition"
           >
-            <span className="h-6 w-6 rounded-full bg-gradient-to-br from-[#7e7bf6] to-[#38bdf8] text-[11px] font-bold flex items-center justify-center text-white">
+            <span className="h-6 w-6 rounded-full bg-gradient-to-br from-[#7c6df6] via-[#38bdf8] to-[#fb7185] text-[11px] font-bold flex items-center justify-center text-white">
               {initials}
             </span>
-            <span className="hidden sm:inline text-xs font-medium text-neutral-200 max-w-[130px] truncate">
+            <span className="hidden sm:inline text-xs font-medium text-slate-200 max-w-[130px] truncate">
               {displayName}
             </span>
           </Link>
@@ -115,7 +117,7 @@ export function StudioShell({ children }: { children: React.ReactNode }) {
             onClick={handleLogout}
             title="Sign out"
             aria-label="Sign out"
-            className="p-2 rounded-full hover:bg-[#262626] text-neutral-400 hover:text-white transition"
+            className="p-2 rounded-full hover:bg-white/[0.08] text-slate-400 hover:text-white transition"
           >
             <LogOut className="w-4 h-4" />
           </button>
@@ -124,25 +126,27 @@ export function StudioShell({ children }: { children: React.ReactNode }) {
 
       <div className="flex flex-1 pt-14">
         <aside
-          className={`fixed left-0 top-14 bottom-0 z-30 bg-[#0f0f0f] border-r border-white/[0.08] flex flex-col transition-all duration-150 ${
+          className={`fixed left-0 top-14 bottom-0 z-30 bg-[#06070a] border-r border-white/[0.08] flex flex-col transition-all duration-150 ${
             sidebarExpanded ? "w-[72px] xl:w-56" : "w-[72px]"
           }`}
         >
           <div className="p-3 overflow-y-auto space-y-5 flex-1">
             <div className="flex flex-col items-center pt-2 pb-1">
               <div
-                className={`rounded-full bg-gradient-to-br from-[#7e7bf6] to-[#38bdf8] flex items-center justify-center font-bold text-white ring-2 ring-white/10 transition-all ${
-                  sidebarExpanded ? "h-10 w-10 xl:h-16 xl:w-16 text-sm xl:text-lg" : "h-10 w-10 text-sm"
+                className={`rounded-full p-[2px] bg-gradient-to-br from-[#7c6df6] via-[#38bdf8] to-[#fb7185] transition-all ${
+                  sidebarExpanded ? "h-10 w-10 xl:h-16 xl:w-16" : "h-10 w-10"
                 }`}
               >
-                {initials}
+                <div className="h-full w-full rounded-full bg-[#0d1017] flex items-center justify-center font-bold text-white text-sm xl:text-lg">
+                  {initials}
+                </div>
               </div>
               {sidebarExpanded && (
                 <div className="hidden xl:block text-center mt-2.5">
                   <div className="text-xs font-semibold text-white truncate max-w-[180px]">
                     {displayName}
                   </div>
-                  <div className="text-[11px] text-neutral-400 truncate max-w-[180px]">
+                  <div className="text-[11px] text-slate-400 truncate max-w-[180px]">
                     {displaySub}
                   </div>
                 </div>
@@ -160,13 +164,13 @@ export function StudioShell({ children }: { children: React.ReactNode }) {
                     title={item.label}
                     className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition ${
                       active
-                        ? "bg-[#262626] text-white shadow-inner"
-                        : "text-neutral-400 hover:text-white hover:bg-[#1a1a1a]"
+                        ? "bg-gradient-to-r from-[#7c6df6]/20 via-[#6366f1]/12 to-transparent text-white border border-[#7c6df6]/30"
+                        : "text-slate-400 hover:text-white hover:bg-white/[0.05] border border-transparent"
                     }`}
                   >
                     <Icon
                       className={`w-5 h-5 shrink-0 ${
-                        active ? "text-[#b8b6ff]" : "text-neutral-400"
+                        active ? "text-[#c4b5fd]" : "text-slate-400"
                       }`}
                     />
                     {sidebarExpanded && <span className="hidden xl:inline truncate">{item.label}</span>}

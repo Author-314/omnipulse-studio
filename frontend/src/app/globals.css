@@ -2,56 +2,104 @@
 
 :root {
   color-scheme: dark;
-  --bg: #0f0f0f;
-  --surface: #1b1b1b;
-  --surface-hover: #252525;
-  --surface-subtle: #151515;
+  --bg: #06070a;
+  --bg-elevated: #0b0e14;
+  --surface: #0d1017;
+  --surface-hover: #141926;
+  --surface-subtle: #090c12;
   --line: rgba(255, 255, 255, 0.08);
   --line-strong: rgba(255, 255, 255, 0.16);
-  --ink: #ffffff;
-  --ink-2: #a8a8a8;
-  --ink-3: #717171;
-  --accent: #7e7bf6;
-  --accent-soft: #b8b6ff;
+  --ink: #f8fafc;
+  --ink-2: #94a3b8;
+  --ink-3: #64748b;
+  --accent: #7c6df6;
+  --accent-soft: #c4b5fd;
   --cyan: #38bdf8;
+  --rose: #fb7185;
   --yt: #ff3b5c;
   --ig: #f97316;
   --fb: #38bdf8;
-  --emerald: #2ba640;
+  --emerald: #34d399;
 }
 
 html,
 body {
   background-color: var(--bg);
   color: var(--ink);
-  font-family: "Inter", "Roboto", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-family: var(--font-inter), "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-feature-settings: "ss03" 1, "cv02" 1, "cv03" 1;
   -webkit-font-smoothing: antialiased;
   overflow-x: clip;
 }
 
+h1,
+h2,
+h3,
+.font-display {
+  font-family: var(--font-display), var(--font-inter), sans-serif;
+  letter-spacing: -0.025em;
+}
+
+.font-mono-num {
+  font-family: var(--font-mono), ui-monospace, SFMono-Regular, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.hero-aurora-mesh {
+  background:
+    radial-gradient(ellipse 80% 55% at 18% -10%, rgba(124, 109, 246, 0.28), transparent 62%),
+    radial-gradient(ellipse 65% 50% at 84% 4%, rgba(56, 189, 248, 0.2), transparent 60%),
+    radial-gradient(ellipse 55% 45% at 50% 105%, rgba(244, 63, 94, 0.14), transparent 62%),
+    var(--bg);
+}
+
+.text-gradient-aurora {
+  background: linear-gradient(110deg, #e0e7ff 0%, #a78bfa 35%, #38bdf8 70%, #fb7185 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.btn-aurora {
+  background: linear-gradient(120deg, #7c6df6 0%, #6366f1 48%, #0ea5e9 100%);
+  color: #ffffff;
+  box-shadow: 0 8px 28px -8px rgba(124, 109, 246, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  transition: transform 160ms ease, filter 160ms ease, box-shadow 160ms ease;
+}
+
+.btn-aurora:hover {
+  filter: brightness(1.08);
+  transform: translateY(-1px);
+  box-shadow: 0 12px 34px -8px rgba(56, 189, 248, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+
 .studio-card {
-  background: var(--surface);
+  background: linear-gradient(180deg, rgba(18, 22, 34, 0.92) 0%, rgba(11, 14, 21, 0.96) 100%);
   border: 1px solid var(--line);
   border-radius: 16px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
 
 .studio-card-interactive {
-  background: var(--surface);
+  background: linear-gradient(180deg, rgba(18, 22, 34, 0.92) 0%, rgba(11, 14, 21, 0.96) 100%);
   border: 1px solid var(--line);
   border-radius: 16px;
-  transition: background-color 140ms ease, border-color 140ms ease, transform 140ms ease;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  transition: background-color 150ms ease, border-color 150ms ease, transform 150ms ease;
 }
 
 .studio-card-interactive:hover {
-  background: var(--surface-hover);
-  border-color: var(--line-strong);
-  transform: translateY(-1px);
+  border-color: rgba(167, 139, 250, 0.38);
+  transform: translateY(-2px);
 }
 
 .studio-card-elevated {
-  background: var(--surface);
+  background: linear-gradient(180deg, rgba(22, 27, 42, 0.95) 0%, rgba(11, 14, 22, 0.98) 100%);
   border: 1px solid var(--line-strong);
-  border-radius: 16px;
+  border-radius: 18px;
+  box-shadow:
+    0 24px 60px -24px rgba(0, 0, 0, 0.85),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12);
 }
 
 .tabular-nums {

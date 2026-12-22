@@ -7,7 +7,7 @@ export interface SessionUser {
   name: string;
   email: string;
   picture?: string;
-  provider: "google" | "demo";
+  provider: "google";
   exp: number;
 }
 
@@ -54,11 +54,21 @@ function setCookie(res: Response, name: string, value: string, maxAgeSec: number
     `${name}=${encodeURIComponent(value)}`,
     "Path=/",
     "HttpOnly",
-    "SameSite=Lax",
+    secure ? "SameSite=None" : "SameSite=Lax",
     `Max-Age=${maxAgeSec}`,
   ];
   if (secure) parts.push("Secure");
   res.append("Set-Cookie", parts.join("; "));
+}
+
+async function fetchWithTimeout(url: string, init?: RequestInit, ms = 8000) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), ms);
+  try {
+    return await fetch(url, { ...init, signal: ctrl.signal });
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export function createAuthRouter(env: AppEnv) {
@@ -78,6 +88,7 @@ export function createAuthRouter(env: AppEnv) {
   };
 
   router.get("/me", (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
     const user = readSession(req);
     res.json({
       authenticated: Boolean(user),
@@ -126,7 +137,7 @@ export function createAuthRouter(env: AppEnv) {
     }
 
     try {
-      const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
+      const tokenRes = await fetchWithTimeout("https://oauth2.googleapis.com/token", {
         method: "POST",
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
         body: new URLSearchParams({
@@ -145,7 +156,7 @@ export function createAuthRouter(env: AppEnv) {
         return res.redirect(`${frontendUrl}/?auth=token_exchange_failed`);
       }
 
-      const profileRes = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", {
+      const profileRes = await fetchWithTimeout("https://www.googleapis.com/oauth2/v3/userinfo", {
         headers: { Authorization: `Bearer ${tokenData.access_token}` },
       });
       if (!profileRes.ok) {
@@ -171,18 +182,6 @@ export function createAuthRouter(env: AppEnv) {
     } catch {
       return res.redirect(`${frontendUrl}/?auth=oauth_error`);
     }
-  });
-
-  router.post("/demo", (_req, res) => {
-    const demoUser: SessionUser = {
-      id: "demo_creator",
-      name: "Author Studio",
-      email: "creator@omnipulse.local",
-      provider: "demo",
-      exp: Date.now() + SESSION_TTL_SEC * 1000,
-    };
-    setCookie(res, SESSION_COOKIE, signToken(demoUser, secret), SESSION_TTL_SEC, secureCookie);
-    res.json({ authenticated: true, user: demoUser });
   });
 
   router.post("/logout", (_req, res) => {

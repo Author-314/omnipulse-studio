@@ -2,8 +2,10 @@ export type Platform = "youtube" | "instagram" | "facebook";
 export type ContentFormat = "short" | "video" | "post";
 export type DateRangeKey = "7d" | "28d" | "90d" | "365d";
 
+// Defaults to same-origin Next.js API routes (/api/*) on Vercel.
+// Set NEXT_PUBLIC_API_URL to point at a standalone Express backend if desired.
 export const API_BASE =
-  process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "") || "http://localhost:4000";
+  process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "") || "";
 
 export const PLATFORM_META: Record<Platform, { label: string; color: string; bg: string }> = {
   youtube: { label: "YouTube", color: "#ff3b5c", bg: "rgba(255, 59, 92, 0.14)" },
@@ -22,7 +24,7 @@ export interface AuthUser {
   name: string;
   email: string;
   picture?: string;
-  provider: "google" | "demo";
+  provider: "google";
 }
 
 export interface AuthSessionResponse {

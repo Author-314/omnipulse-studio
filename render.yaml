@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: omnipulse-backend
+    runtime: node
+    rootDir: backend
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: FRONTEND_URL
+        value: https://frontend-seven-weld-tnnpnlcoql.vercel.app
+      - key: CORS_ORIGIN
+        value: https://frontend-seven-weld-tnnpnlcoql.vercel.app
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: GOOGLE_REDIRECT_URI
+        sync: false

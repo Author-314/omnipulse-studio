@@ -17,15 +17,26 @@ export function createApp(env: AppEnv) {
   const analytics = new AnalyticsService(repo, liveSync);
 
   const app = express();
+  app.set("trust proxy", 1);
   app.disable("x-powered-by");
   app.use(helmet({ crossOriginResourcePolicy: { policy: "cross-origin" } }));
 
-  const allowedOrigins = env.CORS_ORIGIN.split(",").map((o) => o.trim()).filter(Boolean);
+  const allowedOrigins = Array.from(
+    new Set(
+      [...env.CORS_ORIGIN.split(","), env.FRONTEND_URL]
+        .map((o) => o.trim().replace(/\/$/, ""))
+        .filter(Boolean)
+    )
+  );
+
   app.use(
     cors({
       origin: (origin, cb) => {
-        if (!origin || allowedOrigins.includes(origin)) return cb(null, true);
-        return cb(new Error("Origin not allowed by CORS"));
+        if (!origin || allowedOrigins.includes(origin.replace(/\/$/, ""))) return cb(null, true);
+        const err = new Error("Origin not allowed by CORS") as Error & { status?: number; code?: string };
+        err.status = 403;
+        err.code = "CORS_FORBIDDEN";
+        return cb(err);
       },
       credentials: true,
     })
@@ -39,7 +50,7 @@ export function createApp(env: AppEnv) {
     res.json({
       service: "omnipulse-backend",
       status: "ok",
-      ui: "http://localhost:3000",
+      ui: env.FRONTEND_URL,
       health: "/api/health",
     });
   });
@@ -62,6 +73,9 @@ export function createApp(env: AppEnv) {
 
   app.use("/api/auth", apiLimiter, createAuthRouter(env));
   app.use("/api", apiLimiter, createApiKeyAuth(env.STUDIO_API_KEY), createStudioRouter({ repo, liveSync, analytics }));
+  app.use("/api", (_req, res) => {
+    res.status(404).json({ error: "API route not found" });
+  });
   app.use(errorHandler);
 
   return { app, liveSync, repo };
