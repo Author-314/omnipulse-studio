@@ -10,6 +10,7 @@ interface SocialAccount {
   handle: string;
   displayName: string;
   externalId: string;
+  avatarUrl?: string;
   status: "live" | "paused";
   followers: number;
   totalViews: number;
@@ -200,30 +201,44 @@ export default function AccountsPage() {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {accounts.map((acc) => (
             <div key={acc.id} className="studio-card p-5 flex flex-col justify-between gap-4">
-              <div className="flex items-start justify-between">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span
-                      className="text-xs font-medium px-2 py-0.5 rounded-full"
-                      style={{
-                        color: PLATFORM_META[acc.platform].color,
-                        background: PLATFORM_META[acc.platform].bg,
-                      }}
-                    >
-                      {PLATFORM_META[acc.platform].label}
-                    </span>
-                    {acc.permissions && acc.permissions.length > 0 && (
-                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 font-medium">
-                        Upload · Edit · Delete · Analytics
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-start gap-3 min-w-0">
+                  {acc.avatarUrl ? (
+                    <img
+                      src={acc.avatarUrl}
+                      alt={acc.displayName}
+                      referrerPolicy="no-referrer"
+                      className="h-11 w-11 rounded-full object-cover ring-1 ring-white/15 shrink-0 mt-0.5"
+                    />
+                  ) : (
+                    <div className="h-11 w-11 rounded-full bg-gradient-to-br from-[#7c6df6] to-[#38bdf8] flex items-center justify-center font-bold text-sm text-white shrink-0 mt-0.5">
+                      {acc.displayName.slice(0, 2).toUpperCase()}
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        className="text-xs font-medium px-2 py-0.5 rounded-full"
+                        style={{
+                          color: PLATFORM_META[acc.platform].color,
+                          background: PLATFORM_META[acc.platform].bg,
+                        }}
+                      >
+                        {PLATFORM_META[acc.platform].label}
                       </span>
-                    )}
-                  </div>
-                  <h2 className="text-lg font-semibold mt-2">{acc.displayName}</h2>
-                  <div className="text-xs text-slate-400">
-                    {acc.handle} · ID: {acc.externalId}
+                      {acc.permissions && acc.permissions.length > 0 && (
+                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 font-medium">
+                          Upload · Edit · Delete · Analytics
+                        </span>
+                      )}
+                    </div>
+                    <h2 className="text-lg font-semibold mt-1.5 truncate">{acc.displayName}</h2>
+                    <div className="text-xs text-slate-400 truncate">
+                      {acc.handle} · ID: {acc.externalId}
+                    </div>
                   </div>
                 </div>
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1.5 shrink-0">
                   <button
                     onClick={async () => {
                       await apiFetch(`/api/accounts/${acc.id}`, {
@@ -268,8 +283,8 @@ export default function AccountsPage() {
                   <span className="text-slate-400">Videos</span>
                 </div>
                 <div>
-                  <div className="text-emerald-400 font-semibold">{acc.liveViewsPerMin}/min</div>
-                  <span className="text-slate-400">Live Rate</span>
+                  <div className="text-emerald-400 font-semibold">{fmtCompact(acc.viewsLast48h)}</div>
+                  <span className="text-slate-400">Latest 48h</span>
                 </div>
               </div>
             </div>

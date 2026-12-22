@@ -1,18 +1,23 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
-import { RefreshCw, Radio, TrendingUp } from "lucide-react";
+import { AlertCircle, RefreshCw, Radio, TrendingUp } from "lucide-react";
 import { Area, AreaChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { API_BASE, PLATFORM_META, apiFetch, fmtCompact, type Platform } from "@/lib/api";
+import { PLATFORM_META, apiFetch, fmtCompact, type Platform } from "@/lib/api";
 
 interface LivePulseData {
   syncedAt: string;
   nextSyncAt: string;
   intervalSec: number;
   totalLiveViews48h: number;
+  totalChannelViews?: number;
+  totalFollowers?: number;
   deltaSinceLastSync: number;
-  byPlatform: Record<Platform, { views48h: number; delta: number; accounts: number }>;
+  youtubeSyncError?: string;
+  byPlatform: Record<Platform, { views48h: number; totalViews?: number; delta: number; accounts: number }>;
   buckets60m: { label: string; youtube: number; instagram: number; facebook: number; total: number }[];
+  dailyVelocity?: { label: string; youtube: number; instagram: number; facebook: number; total: number }[];
   liveSources: {
     key: string;
     label: string;
@@ -28,8 +33,10 @@ interface LivePulseData {
     platform: Platform;
     handle: string;
     displayName: string;
+    avatarUrl?: string;
     status: string;
     followers: number;
+    totalViews?: number;
     viewsLast48h: number;
     liveViewsPerMin: number;
     lastSyncedAt: string;
@@ -51,22 +58,7 @@ export default function LivePulsePage() {
         .catch((e) => active && setError(e.message));
 
     load();
-
-    // Use SSE when pointing at a standalone Express backend; poll every 30s on Vercel serverless.
-    if (API_BASE) {
-      const es = new EventSource(`${API_BASE}/api/live/stream`);
-      es.addEventListener("pulse", (ev) => {
-        if (!active) return;
-        if (accountId === "all") setPulse(JSON.parse(ev.data));
-        else load();
-      });
-      return () => {
-        active = false;
-        es.close();
-      };
-    }
-
-    const pollId = setInterval(load, 30_000);
+    const pollId = setInterval(load, 60_000);
     return () => {
       active = false;
       clearInterval(pollId);
@@ -90,6 +82,7 @@ export default function LivePulsePage() {
       const updated = await apiFetch<LivePulseData>("/api/live/sync", { method: "POST" });
       if (accountId === "all") setPulse(updated);
       else setPulse(await apiFetch<LivePulseData>(`/api/live/pulse?accountId=${encodeURIComponent(accountId)}`));
+      setError("");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Sync failed");
     } finally {
@@ -100,12 +93,19 @@ export default function LivePulsePage() {
   if (error) {
     return (
       <div className="studio-card p-6 text-sm text-rose-300 border-rose-500/30">
-        Unable to load live pulse ({error}). Click refresh or verify your API deployment.
+        Unable to load dashboard ({error}). Click refresh or verify your API deployment.
       </div>
     );
   }
 
-  if (!pulse) return <div className="text-sm text-slate-400">Connecting to live pulse...</div>;
+  if (!pulse) return <div className="text-sm text-slate-400">Syncing channel dashboard...</div>;
+
+  const chartSeries =
+    pulse.dailyVelocity && pulse.dailyVelocity.length > 0 ? pulse.dailyVelocity : pulse.buckets60m;
+  const chartTitle =
+    pulse.dailyVelocity && pulse.dailyVelocity.length > 0
+      ? "Daily View Velocity (Last 14 Days)"
+      : "View Velocity";
 
   return (
     <div className="space-y-6">
@@ -113,10 +113,10 @@ export default function LivePulsePage() {
         <div>
           <div className="flex items-center gap-2 text-xs uppercase tracking-widest text-emerald-400 font-medium">
             <Radio className="w-3.5 h-3.5 animate-pulse" />
-            Live Pulse · Auto-updates every {pulse.intervalSec}s (next in {countdown}s)
+            Live Pulse · Auto-syncs every {pulse.intervalSec}s (next in {countdown}s)
           </div>
           <h1 className="font-display text-2xl md:text-3xl font-bold tracking-tight mt-1">
-            Multi-Account Live Command Center
+            Multi-Account Command Center
           </h1>
         </div>
 
@@ -145,15 +145,23 @@ export default function LivePulsePage() {
         </div>
       </header>
 
+      {pulse.youtubeSyncError && (
+        <div className="rounded-xl bg-amber-500/10 border border-amber-500/30 px-4 py-3 text-xs text-amber-200 flex items-start gap-2.5">
+          <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+          <span>{pulse.youtubeSyncError}</span>
+        </div>
+      )}
+
       <section className="grid grid-cols-1 md:grid-cols-4 gap-4">
         <div className="p-[1px] rounded-[18px] bg-gradient-to-br from-[#7c6df6]/55 via-[#38bdf8]/40 to-[#fb7185]/45">
           <div className="rounded-[17px] bg-[#0b0e16] p-5 h-full">
-            <div className="text-xs uppercase tracking-wider text-slate-400">Live Views (48h)</div>
+            <div className="text-xs uppercase tracking-wider text-slate-400">Latest 48h Views</div>
             <div className="font-mono-num text-3xl font-bold mt-2 text-gradient-aurora">
               {fmtCompact(pulse.totalLiveViews48h)}
             </div>
             <div className="text-xs text-emerald-400 mt-1.5 inline-flex items-center gap-1 font-mono-num">
-              <TrendingUp className="w-3.5 h-3.5" />+{pulse.deltaSinceLastSync} in last {pulse.intervalSec}s
+              <TrendingUp className="w-3.5 h-3.5" />
+              {fmtCompact(pulse.totalChannelViews ?? 0)} lifetime views
             </div>
           </div>
         </div>
@@ -172,7 +180,9 @@ export default function LivePulsePage() {
                 </span>
               </div>
               <div className="font-mono-num text-2xl font-bold mt-2">{fmtCompact(stat.views48h)}</div>
-              <div className="text-xs text-slate-400 mt-1.5 font-mono-num">+{stat.delta} last sync</div>
+              <div className="text-xs text-slate-400 mt-1.5 font-mono-num">
+                {fmtCompact(stat.totalViews ?? 0)} total views
+              </div>
             </div>
           );
         })}
@@ -181,14 +191,14 @@ export default function LivePulsePage() {
       <section className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className="studio-card p-5 lg:col-span-2">
           <div className="flex items-center justify-between mb-4">
-            <h2 className="font-display font-semibold text-sm">Live View Velocity (Last 60 Minutes)</h2>
+            <h2 className="font-display font-semibold text-sm">{chartTitle}</h2>
             <span className="text-xs text-slate-400 font-mono-num">
               Updated {new Date(pulse.syncedAt).toLocaleTimeString()}
             </span>
           </div>
           <div className="h-64">
             <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={pulse.buckets60m}>
+              <AreaChart data={chartSeries}>
                 <defs>
                   <linearGradient id="ytGrad" x1="0" y1="0" x2="0" y2="1">
                     <stop offset="5%" stopColor="#ff3b5c" stopOpacity={0.45} />
@@ -221,51 +231,93 @@ export default function LivePulsePage() {
         </div>
 
         <div className="studio-card p-5">
-          <h2 className="font-display font-semibold text-sm mb-4">Live — Where Views Come From</h2>
-          <div className="space-y-3.5 max-h-64 overflow-y-auto pr-1">
-            {pulse.liveSources.slice(0, 8).map((src) => (
-              <div key={src.key}>
-                <div className="flex items-center justify-between text-xs mb-1">
-                  <span className="text-slate-200 truncate">{src.label}</span>
-                  <span className="font-mono-num text-slate-400">
-                    {src.sharePct}% <span className="text-emerald-400">(+{src.liveDelta})</span>
-                  </span>
+          <h2 className="font-display font-semibold text-sm mb-4">Where Views Come From (28d)</h2>
+          {pulse.liveSources.length === 0 ? (
+            <div className="h-52 flex items-center justify-center text-xs text-slate-400 text-center px-4">
+              No traffic source data yet. Click Sync Now after connecting your YouTube channel.
+            </div>
+          ) : (
+            <div className="space-y-3.5 max-h-64 overflow-y-auto pr-1">
+              {pulse.liveSources.slice(0, 8).map((src) => (
+                <div key={src.key}>
+                  <div className="flex items-center justify-between text-xs mb-1">
+                    <span className="text-slate-200 truncate">{src.label}</span>
+                    <span className="font-mono-num text-slate-400">
+                      {src.sharePct}% <span className="text-slate-300">({fmtCompact(src.views)})</span>
+                    </span>
+                  </div>
+                  <div className="h-2 rounded-full bg-white/[0.06] overflow-hidden">
+                    <div
+                      className="h-full rounded-full"
+                      style={{ width: `${Math.min(100, src.sharePct)}%`, background: src.color }}
+                    />
+                  </div>
                 </div>
-                <div className="h-2 rounded-full bg-white/[0.06] overflow-hidden">
-                  <div
-                    className="h-full rounded-full"
-                    style={{ width: `${Math.min(100, src.sharePct)}%`, background: src.color }}
-                  />
-                </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </div>
       </section>
 
       <section className="studio-card p-5">
-        <h2 className="font-display font-semibold text-sm mb-4">Connected Channels & Live Velocity</h2>
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3.5">
-          {pulse.activeAccounts.map((acc) => (
-            <div key={acc.id} className="rounded-xl border border-white/10 bg-[#090c12] p-4 space-y-2">
-              <div className="flex items-center justify-between">
-                <span
-                  className="text-xs font-medium px-2 py-0.5 rounded-full"
-                  style={{ color: PLATFORM_META[acc.platform].color, background: PLATFORM_META[acc.platform].bg }}
-                >
-                  {PLATFORM_META[acc.platform].label}
-                </span>
-                <span className="text-[11px] uppercase text-slate-400">{acc.status}</span>
-              </div>
-              <div className="font-semibold text-sm">{acc.displayName}</div>
-              <div className="text-xs text-slate-400">{acc.handle}</div>
-              <div className="pt-2 border-t border-white/10 flex justify-between text-xs font-mono-num">
-                <span>{fmtCompact(acc.followers)} followers</span>
-                <span className="text-emerald-400">{acc.liveViewsPerMin}/min</span>
-              </div>
-            </div>
-          ))}
+        <div className="flex items-center justify-between mb-4">
+          <h2 className="font-display font-semibold text-sm">Connected Channels</h2>
+          <Link href="/accounts" className="text-xs text-[#c4b5fd] hover:underline">
+            Manage accounts
+          </Link>
         </div>
+        {pulse.activeAccounts.length === 0 ? (
+          <div className="rounded-xl border border-white/10 bg-[#090c12] p-6 text-center space-y-2">
+            <div className="text-sm font-medium text-white">No connected channels yet</div>
+            <p className="text-xs text-slate-400">
+              Connect your YouTube channel on the Accounts page to populate your live dashboard.
+            </p>
+            <Link
+              href="/accounts"
+              className="btn-aurora inline-flex items-center px-4 py-2 rounded-xl text-xs font-semibold mt-2"
+            >
+              Go to Accounts
+            </Link>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3.5">
+            {pulse.activeAccounts.map((acc) => (
+              <div key={acc.id} className="rounded-xl border border-white/10 bg-[#090c12] p-4 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span
+                    className="text-xs font-medium px-2 py-0.5 rounded-full"
+                    style={{ color: PLATFORM_META[acc.platform].color, background: PLATFORM_META[acc.platform].bg }}
+                  >
+                    {PLATFORM_META[acc.platform].label}
+                  </span>
+                  <span className="text-[11px] uppercase text-slate-400">{acc.status}</span>
+                </div>
+                <div className="flex items-center gap-2.5">
+                  {acc.avatarUrl ? (
+                    <img
+                      src={acc.avatarUrl}
+                      alt={acc.displayName}
+                      referrerPolicy="no-referrer"
+                      className="h-9 w-9 rounded-full object-cover ring-1 ring-white/15 shrink-0"
+                    />
+                  ) : (
+                    <div className="h-9 w-9 rounded-full bg-gradient-to-br from-[#7c6df6] to-[#38bdf8] flex items-center justify-center font-bold text-xs text-white shrink-0">
+                      {acc.displayName.slice(0, 2).toUpperCase()}
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <div className="font-semibold text-sm truncate">{acc.displayName}</div>
+                    <div className="text-xs text-slate-400 truncate">{acc.handle}</div>
+                  </div>
+                </div>
+                <div className="pt-2 border-t border-white/10 flex justify-between text-xs font-mono-num">
+                  <span>{fmtCompact(acc.followers)} subs</span>
+                  <span className="text-emerald-400">{fmtCompact(acc.viewsLast48h)} (48h)</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </section>
     </div>
   );

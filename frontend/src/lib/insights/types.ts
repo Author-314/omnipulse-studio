@@ -65,6 +65,7 @@ export interface VideoSummaryItem {
   subscribersDelta: number;
   avgViewPct: number;
   likes: number;
+  thumbnailUrl?: string;
   thumbGradient: [string, string];
   live48hBars: number[];
   live60mBars: number[];
@@ -93,6 +94,7 @@ export interface AdvancedRow {
   sublabel?: string;
   durationLabel?: string;
   publishDate?: string;
+  thumbnailUrl?: string;
   thumbGradient?: [string, string];
   views: number;
   watchHours: number;
@@ -110,6 +112,7 @@ export interface InsightsDataBundle {
     name: string;
     handle: string;
     avatarInitials: string;
+    avatarUrl?: string;
     totalSubscribers: number;
     timezone: string;
   };

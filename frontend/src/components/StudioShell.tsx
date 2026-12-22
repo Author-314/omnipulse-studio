@@ -29,6 +29,7 @@ export function StudioShell({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const [sidebarExpanded, setSidebarExpanded] = useState(true);
   const [user, setUser] = useState<AuthUser | null>(null);
+  const [avatarFailed, setAvatarFailed] = useState(false);
 
   const isStandalonePage = pathname === "/" || pathname.startsWith("/how-to");
 
@@ -37,7 +38,10 @@ export function StudioShell({ children }: { children: React.ReactNode }) {
     let active = true;
     apiFetch<AuthSessionResponse>("/api/auth/me")
       .then((res) => {
-        if (active) setUser(res.user);
+        if (active) {
+          setUser(res.user);
+          setAvatarFailed(false);
+        }
       })
       .catch(() => {});
     return () => {
@@ -51,6 +55,7 @@ export function StudioShell({ children }: { children: React.ReactNode }) {
 
   const displayName = user?.name || "OmniPulse Creator";
   const displaySub = user?.email || "Not signed in";
+  const avatarUrl = !avatarFailed ? user?.picture : undefined;
   const initials = displayName
     .split(" ")
     .map((w) => w[0])
@@ -101,9 +106,19 @@ export function StudioShell({ children }: { children: React.ReactNode }) {
             title={`${displayName} (${displaySub})`}
             className="flex items-center gap-2 pl-1 pr-3 py-1 rounded-full bg-white/[0.04] border border-white/10 hover:bg-white/[0.08] transition"
           >
-            <span className="h-6 w-6 rounded-full bg-gradient-to-br from-[#7c6df6] via-[#38bdf8] to-[#fb7185] text-[11px] font-bold flex items-center justify-center text-white">
-              {initials}
-            </span>
+            {avatarUrl ? (
+              <img
+                src={avatarUrl}
+                alt={displayName}
+                referrerPolicy="no-referrer"
+                onError={() => setAvatarFailed(true)}
+                className="h-6 w-6 rounded-full object-cover ring-1 ring-white/20"
+              />
+            ) : (
+              <span className="h-6 w-6 rounded-full bg-gradient-to-br from-[#7c6df6] via-[#38bdf8] to-[#fb7185] text-[11px] font-bold flex items-center justify-center text-white">
+                {initials}
+              </span>
+            )}
             <span className="hidden sm:inline text-xs font-medium text-slate-200 max-w-[130px] truncate">
               {displayName}
             </span>
@@ -134,9 +149,19 @@ export function StudioShell({ children }: { children: React.ReactNode }) {
                   sidebarExpanded ? "h-10 w-10 xl:h-16 xl:w-16" : "h-10 w-10"
                 }`}
               >
-                <div className="h-full w-full rounded-full bg-[#0d1017] flex items-center justify-center font-bold text-white text-sm xl:text-lg">
-                  {initials}
-                </div>
+                {avatarUrl ? (
+                  <img
+                    src={avatarUrl}
+                    alt={displayName}
+                    referrerPolicy="no-referrer"
+                    onError={() => setAvatarFailed(true)}
+                    className="h-full w-full rounded-full object-cover bg-[#0d1017]"
+                  />
+                ) : (
+                  <div className="h-full w-full rounded-full bg-[#0d1017] flex items-center justify-center font-bold text-white text-sm xl:text-lg">
+                    {initials}
+                  </div>
+                )}
               </div>
               {sidebarExpanded && (
                 <div className="hidden xl:block text-center mt-2.5">
