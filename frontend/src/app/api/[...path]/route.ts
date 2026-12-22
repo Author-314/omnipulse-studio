@@ -22,10 +22,12 @@ interface ConnectedAccount {
   handle: string;
   displayName: string;
   externalId: string;
-  status: "connected" | "paused";
+  status: "live" | "paused";
   followers: number;
+  totalViews: number;
   viewsLast48h: number;
   liveViewsPerMin: number;
+  engagementRatePct: number;
   lastSyncedAt: string;
 }
 
@@ -33,11 +35,15 @@ interface ScheduledPost {
   id: string;
   title: string;
   caption: string;
+  hashtags: string;
   format: ContentFormat;
   mediaUrl: string;
   accountIds: string[];
-  scheduledFor: string;
-  status: "scheduled" | "published" | "failed";
+  platforms: Platform[];
+  scheduledAt: string;
+  timezone: string;
+  status: "draft" | "scheduled" | "published" | "failed";
+  publishedAt?: string;
   createdAt: string;
 }
 
@@ -69,10 +75,12 @@ function getStore() {
           handle: "@AuthorStudio",
           displayName: "Author Studio",
           externalId: "UC_OMNIPULSE_MAIN",
-          status: "connected",
+          status: "live",
           followers: 128400,
+          totalViews: 4820000,
           viewsLast48h: 46820,
           liveViewsPerMin: 18,
+          engagementRatePct: 6.4,
           lastSyncedAt: iso,
         },
         {
@@ -81,10 +89,12 @@ function getStore() {
           handle: "@author.studio",
           displayName: "Author Studio IG",
           externalId: "IG_OMNIPULSE_MAIN",
-          status: "connected",
+          status: "live",
           followers: 84200,
+          totalViews: 2940000,
           viewsLast48h: 31450,
           liveViewsPerMin: 12,
+          engagementRatePct: 5.8,
           lastSyncedAt: iso,
         },
         {
@@ -93,10 +103,12 @@ function getStore() {
           handle: "AuthorStudioPage",
           displayName: "Author Studio Page",
           externalId: "FB_OMNIPULSE_MAIN",
-          status: "connected",
+          status: "live",
           followers: 52900,
+          totalViews: 1410000,
           viewsLast48h: 17380,
           liveViewsPerMin: 6,
+          engagementRatePct: 4.1,
           lastSyncedAt: iso,
         },
       ],
@@ -105,10 +117,13 @@ function getStore() {
           id: "sch_1",
           title: "AI Documentary Hook Breakdown",
           caption: "How 3-second visual hooks double Shorts retention.",
+          hashtags: "#shorts #reels #creator",
           format: "short",
           mediaUrl: `${mediaBase}/hook-breakdown.mp4`,
           accountIds: ["acc_yt_main", "acc_ig_main"],
-          scheduledFor: new Date(now.getTime() + 4 * 3600 * 1000).toISOString(),
+          platforms: ["youtube", "instagram"],
+          scheduledAt: new Date(now.getTime() + 4 * 3600 * 1000).toISOString(),
+          timezone: "Asia/Kolkata",
           status: "scheduled",
           createdAt: iso,
         },
@@ -391,6 +406,7 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
               existing.displayName = ch.snippet?.title || existing.displayName;
               existing.handle = ch.snippet?.customUrl || existing.handle;
               existing.followers = followers;
+              existing.totalViews = totalViews;
               existing.lastSyncedAt = nowIso;
             } else {
               store.accounts.unshift({
@@ -399,10 +415,12 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
                 handle: ch.snippet?.customUrl || `@${(ch.snippet?.title || "channel").replace(/\s+/g, "")}`,
                 displayName: ch.snippet?.title || "YouTube Channel",
                 externalId: ch.id,
-                status: "connected",
+                status: "live",
                 followers,
+                totalViews,
                 viewsLast48h: est48h,
                 liveViewsPerMin: Math.max(1, Math.round(est48h / 2880)),
+                engagementRatePct: 5.2,
                 lastSyncedAt: nowIso,
               });
             }
@@ -454,8 +472,10 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
     let added = 0;
     const nowIso = new Date().toISOString();
     for (const acc of store.accounts) {
+      if (acc.status === "paused") continue;
       const inc = Math.max(2, Math.round(acc.liveViewsPerMin * (0.9 + Math.random() * 0.6)));
       acc.viewsLast48h += inc;
+      acc.totalViews += inc;
       acc.lastSyncedAt = nowIso;
       added += inc;
     }
@@ -476,20 +496,39 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
         { status: 400 }
       );
     }
+    const followers = Math.max(0, Number(body.followers) || 1000);
     const created: ConnectedAccount = {
       id: `acc_${crypto.randomBytes(4).toString("hex")}`,
       platform: body.platform,
       handle: body.handle,
       displayName: body.displayName,
       externalId: body.externalId || `EXT_${Date.now()}`,
-      status: "connected",
-      followers: Number(body.followers) || 1000,
-      viewsLast48h: Number(body.viewsLast48h) || 450,
+      status: "live",
+      followers,
+      totalViews: Math.max(0, Number(body.totalViews) || followers * 18),
+      viewsLast48h: Math.max(0, Number(body.viewsLast48h) || Math.max(250, Math.round(followers * 0.12))),
       liveViewsPerMin: Math.max(1, Number(body.liveViewsPerMin) || 3),
+      engagementRatePct: Number(body.engagementRatePct) || 4.8,
       lastSyncedAt: new Date().toISOString(),
     };
     store.accounts.push(created);
-    return NextResponse.json(created, { status: 201 });
+    return NextResponse.json({ account: created }, { status: 201 });
+  }
+
+  if (method === "PATCH" && route.startsWith("/accounts/")) {
+    const id = route.slice("/accounts/".length);
+    const acc = store.accounts.find((a) => a.id === id);
+    if (!acc) return NextResponse.json({ error: "Account not found" }, { status: 404 });
+    const body = (await req.json().catch(() => ({}))) as Partial<ConnectedAccount>;
+    if (body.displayName) acc.displayName = body.displayName;
+    if (body.handle) acc.handle = body.handle;
+    if (body.externalId) acc.externalId = body.externalId;
+    if (body.status === "paused" || body.status === "live") {
+      acc.status = body.status;
+    } else if (body.status) {
+      acc.status = "live";
+    }
+    return NextResponse.json({ account: acc });
   }
 
   if (method === "DELETE" && route.startsWith("/accounts/")) {
@@ -508,32 +547,68 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
   }
 
   if (method === "POST" && route === "/schedules") {
-    const body = (await req.json().catch(() => ({}))) as Partial<ScheduledPost>;
-    if (!body.title || !body.scheduledFor) {
+    const body = (await req.json().catch(() => ({}))) as Partial<ScheduledPost> & {
+      scheduledFor?: string;
+    };
+    const scheduledAt = body.scheduledAt || body.scheduledFor;
+    if (!body.title || !scheduledAt) {
       return NextResponse.json(
-        { error: "title and scheduledFor are required" },
+        { error: "title and scheduledAt are required" },
         { status: 400 }
       );
     }
+    const accountIds = Array.isArray(body.accountIds) ? body.accountIds : [];
+    const matched = accountIds
+      .map((id) => store.accounts.find((a) => a.id === id))
+      .filter((a): a is ConnectedAccount => Boolean(a));
+    const platforms =
+      matched.length > 0
+        ? Array.from(new Set(matched.map((a) => a.platform)))
+        : (["youtube"] as Platform[]);
     const created: ScheduledPost = {
       id: `sch_${crypto.randomBytes(4).toString("hex")}`,
       title: body.title,
       caption: body.caption || "",
+      hashtags: body.hashtags || "",
       format: body.format || "short",
       mediaUrl: body.mediaUrl || "",
-      accountIds: Array.isArray(body.accountIds) ? body.accountIds : [],
-      scheduledFor: body.scheduledFor,
+      accountIds: matched.length > 0 ? matched.map((a) => a.id) : accountIds,
+      platforms,
+      scheduledAt,
+      timezone: body.timezone || "Asia/Kolkata",
       status: "scheduled",
       createdAt: new Date().toISOString(),
     };
     store.schedules.unshift(created);
-    return NextResponse.json(created, { status: 201 });
+    return NextResponse.json({ schedule: created }, { status: 201 });
+  }
+
+  if (method === "POST" && route.startsWith("/schedules/") && route.endsWith("/publish")) {
+    const id = route.slice("/schedules/".length, -"/publish".length);
+    const sch = store.schedules.find((s) => s.id === id);
+    if (!sch) return NextResponse.json({ error: "Scheduled item not found" }, { status: 404 });
+    sch.status = "published";
+    sch.publishedAt = new Date().toISOString();
+    return NextResponse.json({ schedule: sch });
+  }
+
+  if (method === "PATCH" && route.startsWith("/schedules/")) {
+    const id = route.slice("/schedules/".length);
+    const sch = store.schedules.find((s) => s.id === id);
+    if (!sch) return NextResponse.json({ error: "Scheduled item not found" }, { status: 404 });
+    const body = (await req.json().catch(() => ({}))) as Partial<ScheduledPost>;
+    if (body.title) sch.title = body.title;
+    if (body.caption !== undefined) sch.caption = body.caption;
+    if (body.hashtags !== undefined) sch.hashtags = body.hashtags;
+    if (body.scheduledAt) sch.scheduledAt = body.scheduledAt;
+    if (body.status) sch.status = body.status;
+    return NextResponse.json({ schedule: sch });
   }
 
   if (method === "DELETE" && route.startsWith("/schedules/")) {
     const id = route.slice("/schedules/".length);
     const idx = store.schedules.findIndex((s) => s.id === id);
-    if (idx < 0) return NextResponse.json({ error: "Schedule not found" }, { status: 404 });
+    if (idx < 0) return NextResponse.json({ error: "Scheduled item not found" }, { status: 404 });
     store.schedules.splice(idx, 1);
     return new NextResponse(null, { status: 204 });
   }

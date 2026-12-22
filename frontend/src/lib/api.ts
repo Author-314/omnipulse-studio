@@ -13,10 +13,12 @@ export const PLATFORM_META: Record<Platform, { label: string; color: string; bg:
   facebook: { label: "Facebook", color: "#38bdf8", bg: "rgba(56, 189, 248, 0.14)" },
 };
 
-export function fmtCompact(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(2)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-  return n.toLocaleString("en-US");
+export function fmtCompact(n?: number | null): string {
+  const val = Number(n ?? 0);
+  if (!Number.isFinite(val)) return "0";
+  if (val >= 1_000_000) return `${(val / 1_000_000).toFixed(2)}M`;
+  if (val >= 1_000) return `${(val / 1_000).toFixed(1)}K`;
+  return val.toLocaleString("en-US");
 }
 
 export interface AuthUser {

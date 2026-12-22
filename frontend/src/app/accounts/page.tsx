@@ -10,7 +10,7 @@ interface SocialAccount {
   handle: string;
   displayName: string;
   externalId: string;
-  status: "live" | "demo" | "paused";
+  status: "live" | "paused";
   followers: number;
   totalViews: number;
   viewsLast48h: number;
@@ -55,16 +55,16 @@ export default function AccountsPage() {
       </header>
 
       <form onSubmit={handleAdd} className="studio-card p-5 grid grid-cols-1 md:grid-cols-6 gap-3 items-end">
-        <select value={platform} onChange={(e) => setPlatform(e.target.value as Platform)} className="bg-[#111] border border-white/15 rounded-lg px-3 py-2 text-sm">
+        <select value={platform} onChange={(e) => setPlatform(e.target.value as Platform)} className="bg-[#090c12] border border-white/15 rounded-lg px-3 py-2 text-sm">
           <option value="youtube">YouTube</option>
           <option value="instagram">Instagram</option>
           <option value="facebook">Facebook</option>
         </select>
-        <input required placeholder="@handle" value={handle} onChange={(e) => setHandle(e.target.value)} className="bg-[#111] border border-white/15 rounded-lg px-3 py-2 text-sm" />
-        <input required placeholder="Channel / Page Name" value={displayName} onChange={(e) => setDisplayName(e.target.value)} className="bg-[#111] border border-white/15 rounded-lg px-3 py-2 text-sm" />
-        <input required placeholder="Channel / IG / FB ID" value={externalId} onChange={(e) => setExternalId(e.target.value)} className="bg-[#111] border border-white/15 rounded-lg px-3 py-2 text-sm" />
-        <input type="number" min={0} placeholder="Followers" value={followers} onChange={(e) => setFollowers(e.target.value)} className="bg-[#111] border border-white/15 rounded-lg px-3 py-2 text-sm" />
-        <button type="submit" className="inline-flex items-center justify-center gap-1.5 bg-white text-black font-medium py-2 px-3 rounded-lg text-sm hover:bg-neutral-200">
+        <input required placeholder="@handle" value={handle} onChange={(e) => setHandle(e.target.value)} className="bg-[#090c12] border border-white/15 rounded-lg px-3 py-2 text-sm" />
+        <input required placeholder="Channel / Page Name" value={displayName} onChange={(e) => setDisplayName(e.target.value)} className="bg-[#090c12] border border-white/15 rounded-lg px-3 py-2 text-sm" />
+        <input required placeholder="Channel / IG / FB ID" value={externalId} onChange={(e) => setExternalId(e.target.value)} className="bg-[#090c12] border border-white/15 rounded-lg px-3 py-2 text-sm" />
+        <input type="number" min={0} placeholder="Followers" value={followers} onChange={(e) => setFollowers(e.target.value)} className="bg-[#090c12] border border-white/15 rounded-lg px-3 py-2 text-sm" />
+        <button type="submit" className="btn-aurora inline-flex items-center justify-center gap-1.5 font-semibold py-2 px-3 rounded-lg text-sm">
           <Plus className="w-4 h-4" /> Connect
         </button>
       </form>
@@ -78,14 +78,14 @@ export default function AccountsPage() {
                   {PLATFORM_META[acc.platform].label}
                 </span>
                 <h2 className="text-lg font-semibold mt-2">{acc.displayName}</h2>
-                <div className="text-xs text-neutral-400">{acc.handle} · ID: {acc.externalId}</div>
+                <div className="text-xs text-slate-400">{acc.handle} · ID: {acc.externalId}</div>
               </div>
               <div className="flex items-center gap-1.5">
                 <button
                   onClick={async () => {
                     await apiFetch(`/api/accounts/${acc.id}`, {
                       method: "PATCH",
-                      body: JSON.stringify({ status: acc.status === "paused" ? "demo" : "paused" }),
+                      body: JSON.stringify({ status: acc.status === "paused" ? "live" : "paused" }),
                     });
                     await load();
                   }}
@@ -107,11 +107,11 @@ export default function AccountsPage() {
               </div>
             </div>
 
-            <div className="grid grid-cols-4 gap-2 pt-3 border-t border-white/10 text-xs tabular-nums">
-              <div><div className="text-white font-semibold">{fmtCompact(acc.followers)}</div><span className="text-neutral-400">Followers</span></div>
-              <div><div className="text-white font-semibold">{fmtCompact(acc.totalViews)}</div><span className="text-neutral-400">Total Views</span></div>
-              <div><div className="text-emerald-400 font-semibold">{acc.liveViewsPerMin}/min</div><span className="text-neutral-400">Live Rate</span></div>
-              <div><div className="text-white font-semibold">{acc.engagementRatePct}%</div><span className="text-neutral-400">Engage</span></div>
+            <div className="grid grid-cols-4 gap-2 pt-3 border-t border-white/10 text-xs font-mono-num">
+              <div><div className="text-white font-semibold">{fmtCompact(acc.followers)}</div><span className="text-slate-400">Followers</span></div>
+              <div><div className="text-white font-semibold">{fmtCompact(acc.totalViews)}</div><span className="text-slate-400">Total Views</span></div>
+              <div><div className="text-emerald-400 font-semibold">{acc.liveViewsPerMin}/min</div><span className="text-slate-400">Live Rate</span></div>
+              <div><div className="text-white font-semibold">{acc.engagementRatePct}%</div><span className="text-slate-400">Engage</span></div>
             </div>
           </div>
         ))}
