@@ -45,6 +45,7 @@ export default function AccountsPage() {
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
   const [error, setError] = useState("");
+  const [oauthError, setOauthError] = useState("");
   const [successMsg, setSuccessMsg] = useState("");
   const [ytNotice, setYtNotice] = useState("");
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -80,7 +81,7 @@ export default function AccountsPage() {
       const params = new URLSearchParams(window.location.search);
       const errParam = params.get("error");
       const connectedParam = params.get("connected");
-      if (errParam) setError(errParam);
+      if (errParam) setOauthError(errParam);
       if (connectedParam) {
         const label =
           connectedParam === "youtube"
@@ -228,10 +229,23 @@ export default function AccountsPage() {
         </div>
       )}
 
-      {error && (
-        <div className="rounded-xl bg-rose-500/10 border border-rose-500/30 px-4 py-3 text-xs text-rose-300 flex items-start gap-2.5">
-          <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
-          <span>{error}</span>
+      {(oauthError || error) && (
+        <div className="rounded-xl bg-rose-500/10 border border-rose-500/30 px-4 py-3 text-xs text-rose-200 flex items-start justify-between gap-2.5">
+          <div className="flex items-start gap-2.5">
+            <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+            <span>{oauthError || error}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setOauthError("");
+              setError("");
+            }}
+            className="text-rose-300 hover:text-white shrink-0"
+            aria-label="Dismiss error"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
         </div>
       )}
 

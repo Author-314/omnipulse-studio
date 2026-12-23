@@ -1055,8 +1055,10 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
         `https://graph.facebook.com/v21.0/oauth/access_token?${tokenParams.toString()}`
       );
       if (!shortRes.ok) {
+        const errBody = (await shortRes.json().catch(() => ({}))) as { error?: { message?: string } };
+        const detail = errBody?.error?.message || `HTTP ${shortRes.status}`;
         return NextResponse.redirect(
-          `${origin}/accounts?error=${encodeURIComponent("Meta token exchange failed.")}`
+          `${origin}/accounts?error=${encodeURIComponent(`Meta token exchange failed: ${detail}`)}`
         );
       }
       const shortData = (await shortRes.json()) as { access_token?: string; expires_in?: number };
@@ -1097,29 +1099,38 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
           })
         : {};
 
+      const pageFields =
+        savedState.platform === "facebook"
+          ? "id,name,followers_count,fan_count,picture{url}"
+          : "id,name,instagram_business_account{id,username,name,profile_picture_url,followers_count,media_count}";
       const pagesRes = await fetchWithTimeout(
-        `https://graph.facebook.com/v21.0/me/accounts?fields=id,name,username,fan_count,followers_count,picture{url},access_token,instagram_business_account{id,username,name,profile_picture_url,followers_count,media_count}&access_token=${encodeURIComponent(accessToken)}`
+        `https://graph.facebook.com/v21.0/me/accounts?fields=${encodeURIComponent(pageFields)}&access_token=${encodeURIComponent(accessToken)}`
       );
-      const pagesData = pagesRes.ok
-        ? ((await pagesRes.json()) as {
-            data?: Array<{
-              id: string;
-              name?: string;
-              username?: string;
-              fan_count?: number;
-              followers_count?: number;
-              picture?: { data?: { url?: string } };
-              instagram_business_account?: {
-                id: string;
-                username?: string;
-                name?: string;
-                profile_picture_url?: string;
-                followers_count?: number;
-                media_count?: number;
-              };
-            }>;
-          })
-        : { data: [] };
+      if (!pagesRes.ok) {
+        const errBody = (await pagesRes.json().catch(() => ({}))) as { error?: { message?: string } };
+        const detail = errBody?.error?.message || `HTTP ${pagesRes.status}`;
+        return NextResponse.redirect(
+          `${origin}/accounts?error=${encodeURIComponent(`Meta Pages API error: ${detail}`)}`
+        );
+      }
+      const pagesData = (await pagesRes.json().catch(() => ({ data: [] }))) as {
+        data?: Array<{
+          id: string;
+          name?: string;
+          username?: string;
+          fan_count?: number;
+          followers_count?: number;
+          picture?: { data?: { url?: string } };
+          instagram_business_account?: {
+            id: string;
+            username?: string;
+            name?: string;
+            profile_picture_url?: string;
+            followers_count?: number;
+            media_count?: number;
+          };
+        }>;
+      };
 
       const existingSession = readSession(req);
       const userId = existingSession?.id || `meta_${meData.id || crypto.randomBytes(6).toString("hex")}`;
@@ -1179,10 +1190,13 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
       }
 
       if (importedCount === 0) {
+        const pageCount = (pagesData.data || []).length;
         const hint =
           savedState.platform === "instagram"
-            ? "No Instagram Creator/Business account linked to your Facebook Page was found."
-            : "No Facebook Page was returned for this Meta account.";
+            ? pageCount === 0
+              ? "Meta returned 0 Facebook Pages. Make sure you created a Facebook Page, linked your Instagram Creator/Business account to it, and ticked that Page during Facebook Login."
+              : `Found ${pageCount} Facebook Page(s) (${(pagesData.data || []).map((p) => p.name || p.id).join(", ")}), but none has a linked Instagram Professional (Creator/Business) account.`
+            : "Meta returned 0 Facebook Pages. Make sure you selected your Facebook Page during the login prompt.";
         return NextResponse.redirect(`${origin}/accounts?error=${encodeURIComponent(hint)}`);
       }
 
