@@ -1421,56 +1421,77 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
     let updated = 0;
     const clientId = process.env.GOOGLE_CLIENT_ID;
     const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
-    if (clientId && clientSecret) {
-      for (const row of tracked) {
-        try {
-          const tokRes = await fetchWithTimeout(
-            "https://oauth2.googleapis.com/token",
-            {
-              method: "POST",
-              headers: { "Content-Type": "application/x-www-form-urlencoded" },
-              body: new URLSearchParams({
-                client_id: clientId,
-                client_secret: clientSecret,
-                refresh_token: row.refresh_token,
-                grant_type: "refresh_token",
-              }).toString(),
-            },
-            6000
-          );
-          if (!tokRes.ok) continue;
-          const tok = (await tokRes.json()) as { access_token?: string };
-          if (!tok.access_token) continue;
-          const ytRes = await fetchWithTimeout(
-            `https://www.googleapis.com/youtube/v3/channels?part=statistics&id=${encodeURIComponent(row.channel_id)}`,
-            { headers: { Authorization: `Bearer ${tok.access_token}` } },
-            6000
-          );
-          if (!ytRes.ok) continue;
-          const ytJson = (await ytRes.json()) as {
-            items?: Array<{ statistics?: { viewCount?: string; subscriberCount?: string; videoCount?: string } }>;
-          };
-          const st = ytJson.items?.[0]?.statistics;
-          if (!st) continue;
+    for (const row of tracked) {
+      try {
+        // Numeric channel_id = Instagram Business/Creator ID; refresh_token holds Meta access token
+        if (/^\d+$/.test(row.channel_id)) {
+          const metrics = await fetchInstagramAccountMetrics(row.channel_id, row.refresh_token, 50);
+          if (metrics.error && metrics.totalViews === 0) continue;
           const wrote = await recordChannelSnapshot({
             id: `cron_${row.channel_id}`,
-            platform: "youtube",
+            platform: "instagram",
             handle: row.handle || "",
             displayName: row.title,
             externalId: row.channel_id,
             status: "live",
-            followers: Number(st.subscriberCount || 0),
-            totalViews: Number(st.viewCount || 0),
-            videoCount: Number(st.videoCount || 0),
-            viewsLast48h: 0,
+            followers: 0,
+            totalViews: metrics.totalViews,
+            videoCount: metrics.mediaCount,
+            viewsLast48h: metrics.viewsLast48h,
             liveViewsPerMin: 0,
-            engagementRatePct: 0,
+            engagementRatePct: metrics.engagementRatePct,
             lastSyncedAt: new Date().toISOString(),
           });
           if (wrote) updated += 1;
-        } catch {
-          // continue next channel
+          continue;
         }
+        if (!clientId || !clientSecret) continue;
+        const tokRes = await fetchWithTimeout(
+          "https://oauth2.googleapis.com/token",
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/x-www-form-urlencoded" },
+            body: new URLSearchParams({
+              client_id: clientId,
+              client_secret: clientSecret,
+              refresh_token: row.refresh_token,
+              grant_type: "refresh_token",
+            }).toString(),
+          },
+          6000
+        );
+        if (!tokRes.ok) continue;
+        const tok = (await tokRes.json()) as { access_token?: string };
+        if (!tok.access_token) continue;
+        const ytRes = await fetchWithTimeout(
+          `https://www.googleapis.com/youtube/v3/channels?part=statistics&id=${encodeURIComponent(row.channel_id)}`,
+          { headers: { Authorization: `Bearer ${tok.access_token}` } },
+          6000
+        );
+        if (!ytRes.ok) continue;
+        const ytJson = (await ytRes.json()) as {
+          items?: Array<{ statistics?: { viewCount?: string; subscriberCount?: string; videoCount?: string } }>;
+        };
+        const st = ytJson.items?.[0]?.statistics;
+        if (!st) continue;
+        const wrote = await recordChannelSnapshot({
+          id: `cron_${row.channel_id}`,
+          platform: "youtube",
+          handle: row.handle || "",
+          displayName: row.title,
+          externalId: row.channel_id,
+          status: "live",
+          followers: Number(st.subscriberCount || 0),
+          totalViews: Number(st.viewCount || 0),
+          videoCount: Number(st.videoCount || 0),
+          viewsLast48h: 0,
+          liveViewsPerMin: 0,
+          engagementRatePct: 0,
+          lastSyncedAt: new Date().toISOString(),
+        });
+        if (wrote) updated += 1;
+      } catch {
+        // continue next channel
       }
     }
     return NextResponse.json(
@@ -1556,35 +1577,48 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
       accounts = metaRef.accounts;
       if (metaRef.error && !youtubeSyncError) youtubeSyncError = metaRef.error;
     }
-    const ytAccounts = accounts.filter((a) => a.platform === "youtube");
-    if (session && ytAccounts.length > 0) {
+    const trackedAccounts = accounts.filter(
+      (a) => (a.platform === "youtube" || a.platform === "instagram") && a.externalId
+    );
+    if (session && trackedAccounts.length > 0) {
       const tokCookie = readTokenCookie(req);
+      const metaTok = readMetaTokenCookie(req);
       await Promise.all(
-        ytAccounts.map(async (acc) => {
-          if (tokCookie?.refreshToken) {
+        trackedAccounts.map(async (acc) => {
+          const refreshToken =
+            acc.platform === "youtube" ? tokCookie?.refreshToken : metaTok?.accessToken;
+          if (refreshToken) {
             await upsertTrackedChannel({
               channelId: acc.externalId,
               userId: session.id,
               title: acc.displayName,
               handle: acc.handle,
               avatarUrl: acc.avatarUrl,
-              refreshToken: tokCookie.refreshToken,
+              refreshToken,
             });
           }
           await recordChannelSnapshot(acc);
         })
       );
     }
-    const targetIds =
+    const targetAccounts =
       accountId && accountId !== "all"
-        ? ytAccounts.filter((a) => a.id === accountId).map((a) => a.externalId)
-        : ytAccounts.map((a) => a.externalId);
-    const liveTracking = await loadLiveSnapshotMetrics(targetIds);
-    // Attach real viewsPerMin from snapshots onto active YouTube accounts when available
-    if (liveTracking.viewsPerMin > 0) {
-      accounts = accounts.map((a) =>
-        a.platform === "youtube" ? { ...a, liveViewsPerMin: liveTracking.viewsPerMin } : a
-      );
+        ? trackedAccounts.filter((a) => a.id === accountId)
+        : trackedAccounts;
+    const liveTracking = await loadLiveSnapshotMetrics(
+      targetAccounts.map((a) => ({ externalId: a.externalId, platform: a.platform }))
+    );
+    if (liveTracking.perChannel) {
+      accounts = accounts.map((a) => {
+        const ch = liveTracking.perChannel?.[a.externalId];
+        if (!ch) return a;
+        return {
+          ...a,
+          liveViewsPerMin: ch.viewsPerMin > 0 ? ch.viewsPerMin : a.liveViewsPerMin,
+          viewsLast48h:
+            a.platform === "instagram" && ch.views48h > 0 ? ch.views48h : a.viewsLast48h,
+        };
+      });
     }
 
     const res = NextResponse.json(
