@@ -68,41 +68,39 @@ export function StudioShell({ children }: { children: React.ReactNode }) {
   };
 
   return (
-    <div className="min-h-screen bg-[#06070a] text-white flex flex-col">
-      <div className="fixed top-0 inset-x-0 z-50 h-[2px] bg-gradient-to-r from-[#7c6df6] via-[#38bdf8] to-[#fb7185]" />
-
-      <header className="fixed top-[2px] inset-x-0 z-40 h-14 bg-[#06070a]/85 backdrop-blur-xl border-b border-white/[0.08] px-4 flex items-center justify-between gap-3">
+    <div className="min-h-screen bg-[#010102] text-[#f7f8f8] flex flex-col">
+      <header className="fixed top-0 inset-x-0 z-40 h-14 bg-[#010102]/95 backdrop-blur-md border-b border-[#23252a] px-4 flex items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <button
             type="button"
             onClick={() => setSidebarExpanded((v) => !v)}
             aria-label="Toggle navigation menu"
             title="Toggle navigation menu"
-            className="p-2 rounded-full hover:bg-white/[0.08] text-slate-300 hover:text-white transition"
+            className="p-2 rounded-md hover:bg-[#141516] text-[#8a8f98] hover:text-[#f7f8f8] transition-colors"
           >
-            <Menu className="w-5 h-5" />
+            <Menu className="w-4 h-4" />
           </button>
-          <Link href="/dashboard" className="flex items-center gap-2.5 font-semibold tracking-tight group">
-            <span className="h-7 w-7 rounded-lg bg-gradient-to-br from-[#7c6df6] via-[#6366f1] to-[#38bdf8] flex items-center justify-center shadow-md shadow-[#7c6df6]/30 group-hover:brightness-110 transition">
-              <Radio className="w-4 h-4 text-white" />
+          <Link href="/dashboard" className="flex items-center gap-2.5 font-medium tracking-tight">
+            <span className="h-6 w-6 rounded-md bg-[#5e6ad2] flex items-center justify-center">
+              <Radio className="w-3.5 h-3.5 text-white" />
             </span>
-            <span className="font-display text-[15px] font-bold text-white">OmniPulse Studio</span>
+            <span className="text-sm font-semibold text-[#f7f8f8]">OmniPulse</span>
           </Link>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2">
           <Link
             href="/scheduler"
-            className="btn-aurora inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold"
+            className="btn-primary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs"
           >
             <Plus className="w-3.5 h-3.5" />
-            New Drop
+            New drop
           </Link>
 
           <Link
             href="/accounts"
             title={`${displayName} (${displaySub})`}
-            className="flex items-center gap-2 pl-1 pr-3 py-1 rounded-full bg-white/[0.04] border border-white/10 hover:bg-white/[0.08] transition"
+            className="flex items-center gap-2 pl-1.5 pr-2.5 py-1 rounded-md bg-[#0f1011] border border-[#23252a] hover:bg-[#141516] hover:border-[#34343a] transition-colors"
           >
             {avatarUrl ? (
               <img
@@ -110,14 +108,14 @@ export function StudioShell({ children }: { children: React.ReactNode }) {
                 alt={displayName}
                 referrerPolicy="no-referrer"
                 onError={() => setAvatarFailed(true)}
-                className="h-6 w-6 rounded-full object-cover ring-1 ring-white/20"
+                className="h-5 w-5 rounded-full object-cover"
               />
             ) : (
-              <span className="h-6 w-6 rounded-full bg-gradient-to-br from-[#7c6df6] via-[#38bdf8] to-[#fb7185] text-[11px] font-bold flex items-center justify-center text-white">
+              <span className="h-5 w-5 rounded-full bg-[#18191a] border border-[#34343a] text-[10px] font-medium flex items-center justify-center text-[#d0d6e0]">
                 {initials}
               </span>
             )}
-            <span className="hidden sm:inline text-xs font-medium text-slate-200 max-w-[130px] truncate">
+            <span className="hidden sm:inline text-xs font-medium text-[#d0d6e0] max-w-[130px] truncate">
               {displayName}
             </span>
           </Link>
@@ -127,7 +125,7 @@ export function StudioShell({ children }: { children: React.ReactNode }) {
             onClick={handleLogout}
             title="Sign out"
             aria-label="Sign out"
-            className="p-2 rounded-full hover:bg-white/[0.08] text-slate-400 hover:text-white transition"
+            className="p-2 rounded-md hover:bg-[#141516] text-[#8a8f98] hover:text-[#f7f8f8] transition-colors"
           >
             <LogOut className="w-4 h-4" />
           </button>
@@ -136,44 +134,12 @@ export function StudioShell({ children }: { children: React.ReactNode }) {
 
       <div className="flex flex-1 pt-14">
         <aside
-          className={`fixed left-0 top-14 bottom-0 z-30 bg-[#06070a] border-r border-white/[0.08] flex flex-col transition-all duration-150 ${
-            sidebarExpanded ? "w-[72px] xl:w-56" : "w-[72px]"
+          className={`fixed left-0 top-14 bottom-0 z-30 bg-[#0f1011] border-r border-[#23252a] flex flex-col transition-all duration-150 ${
+            sidebarExpanded ? "w-[64px] xl:w-52" : "w-[64px]"
           }`}
         >
-          <div className="p-3 overflow-y-auto space-y-5 flex-1">
-            <div className="flex flex-col items-center pt-2 pb-1">
-              <div
-                className={`rounded-full p-[2px] bg-gradient-to-br from-[#7c6df6] via-[#38bdf8] to-[#fb7185] transition-all ${
-                  sidebarExpanded ? "h-10 w-10 xl:h-16 xl:w-16" : "h-10 w-10"
-                }`}
-              >
-                {avatarUrl ? (
-                  <img
-                    src={avatarUrl}
-                    alt={displayName}
-                    referrerPolicy="no-referrer"
-                    onError={() => setAvatarFailed(true)}
-                    className="h-full w-full rounded-full object-cover bg-[#0d1017]"
-                  />
-                ) : (
-                  <div className="h-full w-full rounded-full bg-[#0d1017] flex items-center justify-center font-bold text-white text-sm xl:text-lg">
-                    {initials}
-                  </div>
-                )}
-              </div>
-              {sidebarExpanded && (
-                <div className="hidden xl:block text-center mt-2.5">
-                  <div className="text-xs font-semibold text-white truncate max-w-[180px]">
-                    {displayName}
-                  </div>
-                  <div className="text-[11px] text-slate-400 truncate max-w-[180px]">
-                    {displaySub}
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <nav aria-label="Primary navigation" className="space-y-1">
+          <div className="p-2.5 overflow-y-auto space-y-4 flex-1">
+            <nav aria-label="Primary navigation" className="space-y-0.5 pt-1">
               {PRIMARY_NAV.map((item) => {
                 const Icon = item.icon;
                 const active = item.match(pathname);
@@ -182,15 +148,15 @@ export function StudioShell({ children }: { children: React.ReactNode }) {
                     key={item.href}
                     href={item.href}
                     title={item.label}
-                    className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition ${
+                    className={`flex items-center gap-2.5 px-2.5 py-2 rounded-md text-sm font-medium transition-colors ${
                       active
-                        ? "bg-gradient-to-r from-[#7c6df6]/20 via-[#6366f1]/12 to-transparent text-white border border-[#7c6df6]/30"
-                        : "text-slate-400 hover:text-white hover:bg-white/[0.05] border border-transparent"
+                        ? "bg-[#18191a] text-[#f7f8f8] border border-[#23252a]"
+                        : "text-[#8a8f98] hover:text-[#f7f8f8] hover:bg-[#141516] border border-transparent"
                     }`}
                   >
                     <Icon
-                      className={`w-5 h-5 shrink-0 ${
-                        active ? "text-[#c4b5fd]" : "text-slate-400"
+                      className={`w-4 h-4 shrink-0 ${
+                        active ? "text-[#5e6ad2]" : "text-[#8a8f98]"
                       }`}
                     />
                     {sidebarExpanded && <span className="hidden xl:inline truncate">{item.label}</span>}
@@ -199,14 +165,36 @@ export function StudioShell({ children }: { children: React.ReactNode }) {
               })}
             </nav>
           </div>
+
+          {sidebarExpanded && (
+            <div className="hidden xl:flex items-center gap-2.5 px-3 py-3 border-t border-[#23252a]">
+              {avatarUrl ? (
+                <img
+                  src={avatarUrl}
+                  alt={displayName}
+                  referrerPolicy="no-referrer"
+                  onError={() => setAvatarFailed(true)}
+                  className="h-7 w-7 rounded-full object-cover shrink-0"
+                />
+              ) : (
+                <div className="h-7 w-7 rounded-full bg-[#18191a] border border-[#34343a] flex items-center justify-center font-medium text-[#d0d6e0] text-xs shrink-0">
+                  {initials}
+                </div>
+              )}
+              <div className="min-w-0">
+                <div className="text-xs font-medium text-[#f7f8f8] truncate">{displayName}</div>
+                <div className="text-[11px] text-[#62666d] truncate">{displaySub}</div>
+              </div>
+            </div>
+          )}
         </aside>
 
         <div
           className={`flex-1 flex min-w-0 transition-all duration-150 ${
-            sidebarExpanded ? "pl-[72px] xl:pl-56" : "pl-[72px]"
+            sidebarExpanded ? "pl-[64px] xl:pl-52" : "pl-[64px]"
           }`}
         >
-          <main className="flex-1 min-w-0 p-5 md:p-8 max-w-[1400px] mx-auto w-full">
+          <main className="flex-1 min-w-0 p-5 md:p-8 max-w-[1280px] mx-auto w-full">
             {children}
           </main>
         </div>
