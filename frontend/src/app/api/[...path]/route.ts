@@ -147,6 +147,12 @@ function getMetaRedirectUri(req: NextRequest): string {
   return process.env.META_REDIRECT_URI || `${getOrigin(req)}/api/auth/meta/callback`;
 }
 
+const DEFAULT_IG_UNIFIED_CONFIG_ID = "2202486907308054";
+
+function getInstagramUnifiedConfigId(): string {
+  return process.env.META_IG_CONFIG_ID || DEFAULT_IG_UNIFIED_CONFIG_ID;
+}
+
 function isMetaConfigured(): boolean {
   return Boolean(process.env.META_APP_ID && process.env.META_APP_SECRET);
 }
@@ -171,11 +177,45 @@ function readTokenCookie(req: NextRequest): OAuthTokens | null {
   return verifyToken<OAuthTokens>(raw, getSecret());
 }
 
+function defaultPermissionsFor(platform: Platform): string[] {
+  if (platform === "youtube") return ["upload", "edit", "delete", "analytics"];
+  if (platform === "instagram") return ["instagram_business_basic", "instagram_business_manage_insights", "instagram_business_content_publish"];
+  return ["pages_read_engagement", "pages_manage_posts", "read_insights"];
+}
+
+function compactAccountForCookie(a: ConnectedAccount): ConnectedAccount {
+  const safeAvatar =
+    a.avatarUrl && a.avatarUrl.length <= 160
+      ? a.avatarUrl
+      : a.platform === "facebook" && a.externalId
+        ? `https://graph.facebook.com/v21.0/${a.externalId}/picture?type=normal`
+        : undefined;
+  return {
+    id: a.id,
+    platform: a.platform,
+    handle: (a.handle || "").slice(0, 48),
+    displayName: (a.displayName || "").slice(0, 60),
+    externalId: a.externalId,
+    ...(safeAvatar ? { avatarUrl: safeAvatar } : {}),
+    status: a.status,
+    followers: Number(a.followers || 0),
+    totalViews: Number(a.totalViews || 0),
+    videoCount: Number(a.videoCount || 0),
+    viewsLast48h: Number(a.viewsLast48h || 0),
+    liveViewsPerMin: Number(a.liveViewsPerMin || 0),
+    engagementRatePct: Number(a.engagementRatePct || 0),
+    lastSyncedAt: a.lastSyncedAt,
+  };
+}
+
 function readAccountsCookie(req: NextRequest, userId: string): ConnectedAccount[] {
   const raw = req.cookies.get(ACCOUNTS_COOKIE)?.value;
   const parsed = verifyToken<{ uid: string; items: ConnectedAccount[] }>(raw, getSecret());
   if (!parsed || parsed.uid !== userId || !Array.isArray(parsed.items)) return [];
-  return parsed.items;
+  return parsed.items.map((a) => ({
+    ...a,
+    permissions: a.permissions && a.permissions.length > 0 ? a.permissions : defaultPermissionsFor(a.platform),
+  }));
 }
 
 function writeAccountsCookie(
@@ -184,13 +224,25 @@ function writeAccountsCookie(
   items: ConnectedAccount[],
   req: NextRequest
 ) {
-  setHttpCookie(
-    res,
-    ACCOUNTS_COOKIE,
-    signToken({ uid: userId, items: items.slice(0, 12) }, getSecret()),
-    SESSION_TTL_SEC,
-    req
-  );
+  const compacted = items.slice(0, 12).map(compactAccountForCookie);
+  let signed = signToken({ uid: userId, items: compacted }, getSecret());
+  // Keep total cookie value safely below the browser's 4096-byte Set-Cookie limit
+  if (signed.length > 3800) {
+    const stripped = compacted.map(({ avatarUrl: _a, lastSyncedAt: _l, ...rest }) => ({
+      ...rest,
+      lastSyncedAt: "",
+    }));
+    signed = signToken({ uid: userId, items: stripped }, getSecret());
+  }
+  while (signed.length > 3800 && compacted.length > 1) {
+    compacted.pop();
+    const stripped = compacted.map(({ avatarUrl: _a, lastSyncedAt: _l, ...rest }) => ({
+      ...rest,
+      lastSyncedAt: "",
+    }));
+    signed = signToken({ uid: userId, items: stripped }, getSecret());
+  }
+  setHttpCookie(res, ACCOUNTS_COOKIE, signed, SESSION_TTL_SEC, req);
 }
 
 function readSchedulesCookie(req: NextRequest, userId: string): ScheduledPost[] {
@@ -1026,14 +1078,25 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
     }
     const nonce = crypto.randomBytes(16).toString("hex");
     const signedState = signToken({ nonce, platform: targetPlatform }, getSecret());
-    const params = new URLSearchParams({
-      client_id: process.env.META_APP_ID || "",
-      redirect_uri: getMetaRedirectUri(req),
-      response_type: "code",
-      scope: targetPlatform === "facebook" ? META_FB_SCOPES : META_IG_SCOPES,
-      auth_type: "rerequest",
-      state: nonce,
-    });
+    const params =
+      targetPlatform === "instagram"
+        ? new URLSearchParams({
+            client_id: process.env.META_APP_ID || "",
+            config_id: getInstagramUnifiedConfigId(),
+            redirect_uri: getMetaRedirectUri(req),
+            response_type: "code",
+            override_default_response_type: "true",
+            prompt: "login",
+            state: nonce,
+          })
+        : new URLSearchParams({
+            client_id: process.env.META_APP_ID || "",
+            redirect_uri: getMetaRedirectUri(req),
+            response_type: "code",
+            scope: META_FB_SCOPES,
+            auth_type: "rerequest",
+            state: nonce,
+          });
     const res = NextResponse.redirect(
       `https://www.facebook.com/v21.0/dialog/oauth?${params.toString()}`
     );
@@ -1118,14 +1181,80 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
           })
         : {};
 
+      const existingSession = readSession(req);
+      const userId = existingSession?.id || `meta_${meData.id || crypto.randomBytes(6).toString("hex")}`;
+      const mergedAccounts = [...readAccountsCookie(req, userId)];
+      const nowIso = new Date().toISOString();
+      let importedCount = 0;
+      let unifiedIgErr = "";
+
+      if (savedState.platform === "instagram") {
+        const igFields = "id,username,name,profile_picture_url,followers_count,media_count";
+        const assignedRes = await fetchWithTimeout(
+          `https://graph.facebook.com/v21.0/me/assigned_instagram_accounts?fields=${encodeURIComponent(igFields)}&limit=50&access_token=${encodeURIComponent(accessToken)}`
+        );
+        if (assignedRes.ok) {
+          const assignedJson = (await assignedRes.json().catch(() => ({ data: [] }))) as {
+            data?: Array<{
+              id: string;
+              username?: string;
+              name?: string;
+              profile_picture_url?: string;
+              followers_count?: number;
+              media_count?: number;
+            }>;
+          };
+          for (const rawIg of assignedJson.data || []) {
+            if (!rawIg?.id) continue;
+            let ig = rawIg;
+            if (!ig.username) {
+              const detRes = await fetchWithTimeout(
+                `https://graph.facebook.com/v21.0/${encodeURIComponent(ig.id)}?fields=${encodeURIComponent(igFields)}&access_token=${encodeURIComponent(accessToken)}`
+              );
+              if (detRes.ok) {
+                const det = (await detRes.json().catch(() => null)) as typeof rawIg | null;
+                if (det?.id) ig = { ...ig, ...det };
+              }
+            }
+            const igAcc: ConnectedAccount = {
+              id: `acc_ig_${ig.id.slice(0, 10)}`,
+              platform: "instagram",
+              handle: ig.username ? `@${ig.username}` : ig.id,
+              displayName: ig.name || ig.username || "Instagram Account",
+              externalId: ig.id,
+              avatarUrl: ig.profile_picture_url,
+              status: "live",
+              followers: Number(ig.followers_count ?? 0),
+              totalViews: 0,
+              videoCount: Number(ig.media_count ?? 0),
+              viewsLast48h: 0,
+              liveViewsPerMin: 0,
+              engagementRatePct: 0,
+              permissions: ["instagram_basic", "instagram_manage_insights", "instagram_content_publish"],
+              lastSyncedAt: nowIso,
+            };
+            const idx = mergedAccounts.findIndex((a) => a.platform === "instagram" && a.externalId === ig.id);
+            if (idx >= 0) mergedAccounts[idx] = { ...mergedAccounts[idx], ...igAcc };
+            else mergedAccounts.unshift(igAcc);
+            importedCount++;
+          }
+        } else {
+          const eBody = (await assignedRes.json().catch(() => ({}))) as { error?: { message?: string } };
+          unifiedIgErr = eBody?.error?.message || `HTTP ${assignedRes.status}`;
+        }
+      }
+
       const pageFields =
         savedState.platform === "facebook"
           ? "id,name,followers_count,fan_count,picture{url}"
           : "id,name,instagram_business_account{id,username,name,profile_picture_url,followers_count,media_count}";
-      const pagesRes = await fetchWithTimeout(
-        `https://graph.facebook.com/v21.0/me/accounts?fields=${encodeURIComponent(pageFields)}&limit=50&access_token=${encodeURIComponent(accessToken)}`
-      );
-      if (!pagesRes.ok) {
+      const pagesRes =
+        importedCount === 0
+          ? await fetchWithTimeout(
+              `https://graph.facebook.com/v21.0/me/accounts?fields=${encodeURIComponent(pageFields)}&limit=50&access_token=${encodeURIComponent(accessToken)}`
+            )
+          : null;
+      if (pagesRes && !pagesRes.ok && savedState.platform === "facebook") {
         const errBody = (await pagesRes.json().catch(() => ({}))) as { error?: { message?: string } };
         const detail = errBody?.error?.message || `HTTP ${pagesRes.status}`;
         return NextResponse.redirect(
@@ -1148,15 +1277,16 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
           media_count?: number;
         };
       };
-      const pagesData = (await pagesRes.json().catch(() => ({ data: [] }))) as {
-        data?: MetaPageItem[];
-      };
+      const pagesData =
+        pagesRes && pagesRes.ok
+          ? ((await pagesRes.json().catch(() => ({ data: [] }))) as { data?: MetaPageItem[] })
+          : { data: [] };
       const pagesList: MetaPageItem[] = [...(pagesData.data || [])];
       let granularTargetIds: string[] = [];
-      let directPageErr = "";
+      let directPageErr = unifiedIgErr;
 
       // Fallback for Facebook Login for Business / granular_scopes where /me/accounts returns []
-      if (pagesList.length === 0) {
+      if (importedCount === 0 && pagesList.length === 0) {
         const appToken = `${process.env.META_APP_ID || ""}|${process.env.META_APP_SECRET || ""}`;
         const dbgRes = await fetchWithTimeout(
           `https://graph.facebook.com/v21.0/debug_token?input_token=${encodeURIComponent(accessToken)}&access_token=${encodeURIComponent(appToken)}`
@@ -1193,12 +1323,6 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
           }
         }
       }
-
-      const existingSession = readSession(req);
-      const userId = existingSession?.id || `meta_${meData.id || crypto.randomBytes(6).toString("hex")}`;
-      const mergedAccounts = [...readAccountsCookie(req, userId)];
-      const nowIso = new Date().toISOString();
-      let importedCount = 0;
 
       for (const page of pagesList) {
         if (savedState.platform === "facebook") {

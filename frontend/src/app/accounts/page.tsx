@@ -118,13 +118,13 @@ export default function AccountsPage() {
       return;
     }
     if (platform === "instagram") {
-      if (!health.instagramConfigured) {
+      if (!health.metaConfigured) {
         setModalNotice(
-          "Add INSTAGRAM_APP_ID and INSTAGRAM_APP_SECRET (from Meta Dashboard → Instagram → API setup with Instagram login) in Vercel to enable direct Instagram login."
+          "Add META_APP_ID and META_APP_SECRET in Vercel Environment Variables to enable Instagram Unified Login."
         );
         return;
       }
-      window.location.href = `${API_BASE}/api/auth/instagram`;
+      window.location.href = `${API_BASE}/api/auth/meta?platform=instagram`;
       return;
     }
     if (!health.metaConfigured) {
@@ -159,9 +159,9 @@ export default function AccountsPage() {
     {
       id: "instagram",
       name: "Instagram",
-      subtitle: "Sign in directly with Instagram (no Facebook Page needed)",
+      subtitle: "Sign in with Instagram Unified Login (no Facebook Page needed)",
       perms: "Reels · Posts · Insights · Publishing",
-      ready: Boolean(health.instagramConfigured),
+      ready: Boolean(health.metaConfigured),
       icon: Instagram,
       accent: "text-fuchsia-400",
       bg: "bg-fuchsia-500/15 border-fuchsia-500/30",

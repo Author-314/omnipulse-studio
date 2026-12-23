@@ -19,8 +19,8 @@
 ## Domain Behavior Guardrails
 1. **[2026-12-23] Meta `/me/accounts` returns `[]` even when user ticks Facebook Pages**
    Do instead: Pass `auth_type=rerequest`, request platform-specific fields only (never request `instagram_business_account` on Facebook-only tokens), fall back to `debug_token` → `granular_scopes.target_ids` to fetch Pages directly by ID, and display `/me/permissions` granted scopes when 0 Pages return.
-2. **[2026-12-23] Instagram accounts not linked to a Facebook Page won't show in Facebook Login**
-   Do instead: Use Instagram API with Instagram Login (`https://www.instagram.com/oauth/authorize`, `https://api.instagram.com/oauth/access_token`, `https://graph.instagram.com/v21.0/me`) with `INSTAGRAM_APP_ID` / `INSTAGRAM_APP_SECRET`.
+2. **[2026-12-23] Instagram accounts not linked to a Facebook Page won't show in standard Facebook Login**
+   Do instead: Use Meta's Instagram API with Unified Login (`config_id=2202486907308054`, `prompt=login`, `override_default_response_type=true`, no `scope` param) and fetch accounts via `GET /me/assigned_instagram_accounts`.
 3. **[2026-12-23] Zero fake or simulated data**
    Do instead: Never leave mock/seeded/simulated accounts, views, or counters anywhere in the app.
 4. **[2026-12-23] Never commit secrets to GitHub**
