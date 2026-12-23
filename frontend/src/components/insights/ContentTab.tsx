@@ -31,8 +31,7 @@ function VideoThumb({ item }: { item: VideoSummaryItem }) {
   const [imgFailed, setImgFailed] = useState(false);
   return (
     <div
-      className="relative w-14 h-9 rounded-md shrink-0 overflow-hidden bg-[#111522] ring-1 ring-white/10"
-      style={{ background: `linear-gradient(135deg, ${item.thumbGradient[0]}, ${item.thumbGradient[1]})` }}
+      className="relative w-14 h-9 rounded-md shrink-0 overflow-hidden bg-[#18181b] ring-1 ring-white/10"
     >
       {item.thumbnailUrl && !imgFailed && (
         <img
@@ -66,7 +65,7 @@ export function ContentTab({ data, range, onRangeChange, onOpenAdvanced, onSelec
             onClick={() => setSubTab(t.key)}
             className={`px-3.5 py-1.5 rounded-full text-xs font-medium transition ${
               subTab === t.key
-                ? "bg-white text-[#06070a]"
+                ? "bg-white text-[#09090b]"
                 : "bg-white/[0.05] text-slate-300 hover:bg-white/[0.1]"
             }`}
           >
@@ -81,8 +80,8 @@ export function ContentTab({ data, range, onRangeChange, onOpenAdvanced, onSelec
             <h2 className="text-lg font-semibold">Key metrics</h2>
             <DateRangeControl
               value={range}
+              subtitle={data.rangeDatesSubtitle}
               onChange={onRangeChange}
-              onOpenAdvanced={() => onOpenAdvanced("top_content_28d")}
             />
           </div>
 
@@ -96,7 +95,7 @@ export function ContentTab({ data, range, onRangeChange, onOpenAdvanced, onSelec
               </div>
               <div className="flex items-center gap-4 text-xs text-slate-300">
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="h-2.5 w-2.5 rounded-full bg-[#7e7bf6]" /> Shorts
+                  <span className="h-2.5 w-2.5 rounded-full bg-[#fafafa]" /> Shorts
                 </span>
                 <span className="inline-flex items-center gap-1.5">
                   <span className="h-2.5 w-2.5 rounded-full bg-[#38bdf8]" /> Videos
@@ -160,7 +159,7 @@ export function ContentTab({ data, range, onRangeChange, onOpenAdvanced, onSelec
               <button
                 type="button"
                 onClick={() => onOpenAdvanced("top_content_28d")}
-                className="text-xs text-[#c4b5fd] hover:underline"
+                className="text-xs text-[#fafafa] hover:underline"
               >
                 Table view
               </button>
@@ -190,7 +189,7 @@ export function ContentTab({ data, range, onRangeChange, onOpenAdvanced, onSelec
                       <span className="text-xs font-mono-num font-semibold text-white">
                         {fmtCompact(item.views)} views
                       </span>
-                      <span className="text-[11px] text-[#c4b5fd] hidden sm:inline">Insights →</span>
+                      <span className="text-[11px] text-[#fafafa] hidden sm:inline">Insights →</span>
                     </div>
                   </button>
                 ))}
@@ -208,8 +207,8 @@ export function ContentTab({ data, range, onRangeChange, onOpenAdvanced, onSelec
             <h2 className="text-lg font-semibold">Shorts performance</h2>
             <DateRangeControl
               value={range}
+              subtitle={data.rangeDatesSubtitle}
               onChange={onRangeChange}
-              onOpenAdvanced={() => onOpenAdvanced("top_content_28d")}
             />
           </div>
 
@@ -220,9 +219,7 @@ export function ContentTab({ data, range, onRangeChange, onOpenAdvanced, onSelec
                 <ProcessingClockHint days={2} />
               </div>
               <div className="text-2xl font-bold font-mono-num mt-1">{fmtCompact(c.shorts.views.value)}</div>
-              <div className="mt-1.5">
-                <DeltaBadge metric={c.shorts.views} />
-              </div>
+              <DeltaBadge delta={c.shorts.views.delta} className="mt-1.5" />
             </div>
 
             <div className="studio-card p-5">
@@ -247,7 +244,7 @@ export function ContentTab({ data, range, onRangeChange, onOpenAdvanced, onSelec
               <button
                 type="button"
                 onClick={() => onOpenAdvanced("top_content_28d")}
-                className="text-xs text-[#c4b5fd] hover:underline"
+                className="text-xs text-[#fafafa] hover:underline"
               >
                 See more
               </button>
@@ -274,7 +271,7 @@ export function ContentTab({ data, range, onRangeChange, onOpenAdvanced, onSelec
                       <span className="text-xs font-mono-num font-semibold">
                         {fmtCompact(item.views)}
                       </span>
-                      <span className="text-[11px] text-[#c4b5fd] hidden sm:inline">Insights →</span>
+                      <span className="text-[11px] text-[#fafafa] hidden sm:inline">Insights →</span>
                     </div>
                   </button>
                 ))}

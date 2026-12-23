@@ -293,7 +293,7 @@ export function InsightsHub({ activeTab }: { activeTab: InsightsTabKey }) {
                 {
                   label: "Shorts",
                   views: Math.round(shorts.reduce((s, v) => s + v.views, 0) / shorts.length),
-                  color: "#7e7bf6",
+                  color: "#fafafa",
                 },
               ]
             : []),
@@ -404,10 +404,10 @@ export function InsightsHub({ activeTab }: { activeTab: InsightsTabKey }) {
                 src={data.channel.avatarUrl}
                 alt={data.channel.name}
                 referrerPolicy="no-referrer"
-                className="h-10 w-10 rounded-full object-cover ring-2 ring-[#7c6df6]/40 shrink-0"
+                className="h-10 w-10 rounded-full object-cover border border-[#27272a] shrink-0"
               />
             ) : (
-              <div className="h-10 w-10 rounded-full bg-gradient-to-br from-[#7c6df6] via-[#38bdf8] to-[#fb7185] flex items-center justify-center text-xs font-bold text-white shrink-0">
+              <div className="h-10 w-10 rounded-full bg-[#18181b] border border-[#3f3f46] flex items-center justify-center text-xs font-bold text-white shrink-0">
                 {data.channel.avatarInitials}
               </div>
             )}
@@ -432,7 +432,7 @@ export function InsightsHub({ activeTab }: { activeTab: InsightsTabKey }) {
             <button
               type="button"
               onClick={() => handleOpenAdvanced("top_content_28d")}
-              className="btn-aurora inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-semibold transition"
+              className="btn-primary inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-semibold transition"
             >
               <SlidersHorizontal className="w-3.5 h-3.5" />
               Advanced mode
@@ -448,8 +448,8 @@ export function InsightsHub({ activeTab }: { activeTab: InsightsTabKey }) {
                 acc.platform === "youtube"
                   ? "bg-red-500/20 text-red-300"
                   : acc.platform === "instagram"
-                    ? "bg-pink-500/20 text-pink-300"
-                    : "bg-blue-500/20 text-blue-300";
+                    ? "bg-amber-500/20 text-amber-300"
+                    : "bg-sky-500/20 text-sky-300";
               return (
                 <button
                   key={acc.id}
@@ -460,13 +460,13 @@ export function InsightsHub({ activeTab }: { activeTab: InsightsTabKey }) {
                   }}
                   className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium border transition ${
                     active
-                      ? "bg-white text-[#06070a] border-white"
+                      ? "bg-white text-[#09090b] border-white"
                       : "bg-white/[0.04] text-slate-300 border-white/10 hover:bg-white/[0.09]"
                   }`}
                 >
                   <span
                     className={`px-1.5 py-0.5 rounded text-[10px] uppercase font-semibold ${
-                      active ? "bg-black/10 text-[#06070a]" : badgeColor
+                      active ? "bg-black/10 text-[#09090b]" : badgeColor
                     }`}
                   >
                     {acc.platform === "youtube" ? "YT" : acc.platform === "instagram" ? "IG" : "FB"}
@@ -494,7 +494,7 @@ export function InsightsHub({ activeTab }: { activeTab: InsightsTabKey }) {
                 href={`/analytics/${t.key}`}
                 className={`pb-3 text-sm font-medium whitespace-nowrap border-b-2 transition ${
                   active
-                    ? "border-[#7c6df6] text-white"
+                    ? "border-[#fafafa] text-white"
                     : "border-transparent text-slate-400 hover:text-white"
                 }`}
               >
@@ -555,12 +555,12 @@ export function InsightsHub({ activeTab }: { activeTab: InsightsTabKey }) {
           onClick={() => setSelectedVideo(null)}
         >
           <div
-            className="w-full max-w-2xl max-h-[88vh] overflow-y-auto rounded-2xl bg-[#0d1017] border border-white/15 p-6 space-y-5 shadow-2xl"
+            className="w-full max-w-2xl max-h-[88vh] overflow-y-auto rounded-2xl bg-[#111113] border border-[#27272a] p-6 space-y-5 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-4">
               <div className="flex items-start gap-3.5 min-w-0">
-                <div className="w-24 h-14 rounded-lg overflow-hidden bg-[#151a28] ring-1 ring-white/10 shrink-0">
+                <div className="w-24 h-14 rounded-lg overflow-hidden bg-[#18181b] ring-1 ring-[#27272a] shrink-0">
                   {selectedVideo.thumbnailUrl && (
                     <img
                       src={selectedVideo.thumbnailUrl}
@@ -571,7 +571,7 @@ export function InsightsHub({ activeTab }: { activeTab: InsightsTabKey }) {
                   )}
                 </div>
                 <div className="min-w-0">
-                  <div className="text-[11px] uppercase tracking-wider text-[#c4b5fd] font-semibold">
+                  <div className="text-xs font-medium text-[#a1a1aa]">
                     Video Insights · {selectedVideo.durationLabel || selectedVideo.format}
                   </div>
                   <h3 className="text-base font-bold text-white leading-snug mt-0.5 break-words">
@@ -584,7 +584,7 @@ export function InsightsHub({ activeTab }: { activeTab: InsightsTabKey }) {
                         href={selectedVideo.permalink}
                         target="_blank"
                         rel="noreferrer"
-                        className="inline-flex items-center gap-1 text-[#c4b5fd] hover:underline"
+                        className="inline-flex items-center gap-1 text-[#fafafa] hover:underline"
                       >
                         Open original <ExternalLink className="w-3 h-3" />
                       </a>
@@ -603,30 +603,30 @@ export function InsightsHub({ activeTab }: { activeTab: InsightsTabKey }) {
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              <div className="rounded-xl bg-white/[0.04] border border-white/10 p-3.5">
-                <div className="text-[11px] text-slate-400">Views</div>
+              <div className="rounded-xl bg-[#18181b] border border-[#27272a] p-3.5">
+                <div className="text-[11px] text-[#a1a1aa]">Views</div>
                 <div className="text-xl font-bold font-mono-num mt-1">{fmtCompact(selectedVideo.views)}</div>
               </div>
-              <div className="rounded-xl bg-white/[0.04] border border-white/10 p-3.5">
-                <div className="text-[11px] text-slate-400">Likes</div>
+              <div className="rounded-xl bg-[#18181b] border border-[#27272a] p-3.5">
+                <div className="text-[11px] text-[#a1a1aa]">Likes</div>
                 <div className="text-xl font-bold font-mono-num mt-1">{fmtCompact(selectedVideo.likes)}</div>
               </div>
-              <div className="rounded-xl bg-white/[0.04] border border-white/10 p-3.5">
-                <div className="text-[11px] text-slate-400">Comments</div>
+              <div className="rounded-xl bg-[#18181b] border border-[#27272a] p-3.5">
+                <div className="text-[11px] text-[#a1a1aa]">Comments</div>
                 <div className="text-xl font-bold font-mono-num mt-1">
                   {fmtCompact(selectedVideo.comments ?? 0)}
                 </div>
               </div>
               {(selectedVideo.platform || selectedAccount?.platform) === "instagram" ? (
-                <div className="rounded-xl bg-white/[0.04] border border-white/10 p-3.5">
-                  <div className="text-[11px] text-slate-400">Reach</div>
+                <div className="rounded-xl bg-[#18181b] border border-[#27272a] p-3.5">
+                  <div className="text-[11px] text-[#a1a1aa]">Reach</div>
                   <div className="text-xl font-bold font-mono-num mt-1">
                     {fmtCompact(selectedVideo.reach ?? selectedVideo.engagedViews)}
                   </div>
                 </div>
               ) : (
-                <div className="rounded-xl bg-white/[0.04] border border-white/10 p-3.5">
-                  <div className="text-[11px] text-slate-400">Watch time</div>
+                <div className="rounded-xl bg-[#18181b] border border-[#27272a] p-3.5">
+                  <div className="text-[11px] text-[#a1a1aa]">Watch time</div>
                   <div className="text-xl font-bold font-mono-num mt-1">{selectedVideo.watchHours}h</div>
                 </div>
               )}
@@ -634,44 +634,44 @@ export function InsightsHub({ activeTab }: { activeTab: InsightsTabKey }) {
 
             {(selectedVideo.platform || selectedAccount?.platform) === "instagram" ? (
               <div className="grid grid-cols-3 gap-3">
-                <div className="rounded-xl bg-white/[0.03] border border-white/10 p-3">
-                  <div className="text-[11px] text-slate-400">Shares</div>
+                <div className="rounded-xl bg-[#18181b] border border-[#27272a] p-3">
+                  <div className="text-[11px] text-[#a1a1aa]">Shares</div>
                   <div className="text-lg font-semibold font-mono-num mt-0.5">
                     {fmtCompact(selectedVideo.shares ?? 0)}
                   </div>
                 </div>
-                <div className="rounded-xl bg-white/[0.03] border border-white/10 p-3">
-                  <div className="text-[11px] text-slate-400">Saved</div>
+                <div className="rounded-xl bg-[#18181b] border border-[#27272a] p-3">
+                  <div className="text-[11px] text-[#a1a1aa]">Saved</div>
                   <div className="text-lg font-semibold font-mono-num mt-0.5">
                     {fmtCompact(selectedVideo.saved ?? 0)}
                   </div>
                 </div>
-                <div className="rounded-xl bg-white/[0.03] border border-white/10 p-3">
-                  <div className="text-[11px] text-slate-400">Engagement rate</div>
+                <div className="rounded-xl bg-[#18181b] border border-[#27272a] p-3">
+                  <div className="text-[11px] text-[#a1a1aa]">Engagement rate</div>
                   <div className="text-lg font-semibold font-mono-num mt-0.5">{selectedVideo.avgViewPct}%</div>
                 </div>
               </div>
             ) : (
               <div className="space-y-4">
                 <div className="grid grid-cols-2 gap-3">
-                  <div className="rounded-xl bg-white/[0.03] border border-white/10 p-3">
-                    <div className="text-[11px] text-slate-400">Average % viewed</div>
+                  <div className="rounded-xl bg-[#18181b] border border-[#27272a] p-3">
+                    <div className="text-[11px] text-[#a1a1aa]">Average % viewed</div>
                     <div className="text-lg font-semibold font-mono-num mt-0.5">{selectedVideo.avgViewPct}%</div>
                   </div>
-                  <div className="rounded-xl bg-white/[0.03] border border-white/10 p-3">
-                    <div className="text-[11px] text-slate-400">Subscribers gained</div>
+                  <div className="rounded-xl bg-[#18181b] border border-[#27272a] p-3">
+                    <div className="text-[11px] text-[#a1a1aa]">Subscribers gained</div>
                     <div className="text-lg font-semibold font-mono-num mt-0.5">
                       +{fmtCompact(selectedVideo.subscribersDelta)}
                     </div>
                   </div>
                 </div>
 
-                <div className="rounded-xl bg-white/[0.03] border border-white/10 p-4 space-y-3">
-                  <div className="text-xs font-semibold text-slate-200">
+                <div className="rounded-xl bg-[#18181b] border border-[#27272a] p-4 space-y-3">
+                  <div className="text-xs font-semibold text-[#fafafa]">
                     Daily views ({data.rangeLabel})
                   </div>
                   {videoDetailLoading ? (
-                    <div className="text-xs text-slate-400 py-6 text-center">Loading video analytics...</div>
+                    <div className="text-xs text-[#a1a1aa] py-6 text-center">Loading video analytics...</div>
                   ) : videoDetail?.dailySeries && videoDetail.dailySeries.length > 0 ? (
                     <TimeSeriesChart
                       data={videoDetail.dailySeries}
@@ -679,13 +679,13 @@ export function InsightsHub({ activeTab }: { activeTab: InsightsTabKey }) {
                       ariaLabel="Single video daily views"
                     />
                   ) : (
-                    <div className="text-xs text-slate-400 py-4">No daily view breakdown available for this range.</div>
+                    <div className="text-xs text-[#a1a1aa] py-4">No daily view breakdown available for this range.</div>
                   )}
                 </div>
 
                 {videoDetail?.trafficSources && videoDetail.trafficSources.length > 0 && (
-                  <div className="rounded-xl bg-white/[0.03] border border-white/10 p-4 space-y-3">
-                    <div className="text-xs font-semibold text-slate-200">How viewers found this video</div>
+                  <div className="rounded-xl bg-[#18181b] border border-[#27272a] p-4 space-y-3">
+                    <div className="text-xs font-semibold text-[#fafafa]">How viewers found this video</div>
                     <ProportionBar items={videoDetail.trafficSources} />
                   </div>
                 )}

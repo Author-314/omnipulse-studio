@@ -7,7 +7,7 @@ import type { HourlyBar } from "@/lib/insights/types";
 export function HourlyBarChart({
   bars,
   height = 84,
-  color = "#7e7bf6",
+  color = "#fafafa",
 }: {
   bars: HourlyBar[];
   height?: number;
@@ -37,31 +37,31 @@ export function HourlyBarChart({
                   className="w-full rounded-t-[2px] transition-opacity"
                   style={{
                     height: `${pct}%`,
-                    background: isActive ? "#ffffff" : color,
-                    opacity: hovered === null || isActive ? 1 : 0.5,
+                    background: isActive ? "#fafafa" : color,
+                    opacity: hovered === null || isActive ? 0.9 : 0.35,
                   }}
                 />
               </button>
             );
           })}
         </div>
-        <div className="flex flex-col justify-between text-[10px] text-neutral-400 tabular-nums shrink-0 text-right" style={{ height }}>
+        <div className="flex flex-col justify-between text-[10px] text-[#71717a] tabular-nums shrink-0 text-right" style={{ height }}>
           <span>{fmtCompact(max)}</span>
           <span>0</span>
         </div>
       </div>
 
       {active && (
-        <div className="pointer-events-none absolute -top-12 left-1/2 -translate-x-1/2 rounded-lg bg-[#0a0a0a] border border-white/15 px-2.5 py-1.5 text-[11px] shadow-xl whitespace-nowrap z-20">
-          <div className="text-neutral-400">{active.rangeLabel}</div>
-          <div className="font-semibold text-white tabular-nums">{active.views.toLocaleString()} views</div>
+        <div className="pointer-events-none absolute -top-12 left-1/2 -translate-x-1/2 rounded-md bg-[#18181b] border border-[#3f3f46] px-2.5 py-1.5 text-[11px] shadow-xl whitespace-nowrap z-20">
+          <div className="text-[#a1a1aa]">{active.rangeLabel}</div>
+          <div className="font-semibold text-[#fafafa] tabular-nums">{active.views.toLocaleString()} views</div>
         </div>
       )}
     </div>
   );
 }
 
-export function MiniSparkBars({ values, color = "#38bdf8" }: { values: number[]; color?: string }) {
+export function MiniSparkBars({ values, color = "#a1a1aa" }: { values: number[]; color?: string }) {
   const max = Math.max(1, ...values);
   return (
     <div className="flex items-end gap-[2px] h-6 w-24">

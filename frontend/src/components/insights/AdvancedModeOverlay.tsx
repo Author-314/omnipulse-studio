@@ -125,12 +125,11 @@ export function AdvancedModeOverlay({
       role="dialog"
       aria-modal="true"
       aria-label="Advanced mode"
-      className="fixed inset-0 z-50 bg-[#06070a] text-white flex flex-col overflow-hidden"
+      className="fixed inset-0 z-50 bg-[#09090b] text-white flex flex-col overflow-hidden"
     >
-      <div className="h-[2px] shrink-0 bg-gradient-to-r from-[#7c6df6] via-[#38bdf8] to-[#fb7185]" />
+      <div className="h-[2px] shrink-0 bg-[#27272a]" />
 
-      {/* Overlay Header matching StudioShell */}
-      <header className="h-14 shrink-0 border-b border-white/[0.08] px-4 flex items-center justify-between gap-3 bg-[#06070a]/90 backdrop-blur-xl">
+      <header className="h-14 shrink-0 border-b border-white/[0.08] px-4 flex items-center justify-between gap-3 bg-[#09090b]/90 backdrop-blur-xl">
         <div className="flex items-center gap-3">
           {reportId !== "live_subscriber_count" && (
             <button
@@ -144,7 +143,6 @@ export function AdvancedModeOverlay({
           )}
           <span className="font-display font-bold text-sm tracking-tight text-white">Advanced mode</span>
 
-          {/* Grouped Report Preset Dropdown */}
           <div className="relative">
             <button
               type="button"
@@ -156,8 +154,8 @@ export function AdvancedModeOverlay({
             </button>
 
             {reportMenuOpen && (
-              <div className="absolute left-0 mt-2 w-72 rounded-2xl bg-[#0d1017] border border-white/15 shadow-2xl py-2 z-50">
-                <div className="px-3.5 py-1 text-[10px] uppercase tracking-wider text-slate-400">Popular</div>
+              <div className="absolute left-0 mt-2 w-72 rounded-2xl bg-[#111113] border border-[#27272a] shadow-2xl py-2 z-50">
+                <div className="px-3.5 py-1 text-[11px] font-medium text-[#71717a]">Popular</div>
                 {POPULAR_REPORTS.map((r) => (
                   <button
                     key={r.id}
@@ -167,14 +165,14 @@ export function AdvancedModeOverlay({
                       setReportMenuOpen(false);
                     }}
                     className={`w-full text-left px-3.5 py-2 text-xs hover:bg-white/[0.06] transition ${
-                      reportId === r.id ? "text-white font-semibold bg-[#7c6df6]/15" : "text-slate-300"
+                      reportId === r.id ? "text-white font-semibold bg-[#18181b]" : "text-slate-300"
                     }`}
                   >
                     {r.label}
                   </button>
                 ))}
                 <div className="my-1.5 border-t border-white/10" />
-                <div className="px-3.5 py-1 text-[10px] uppercase tracking-wider text-slate-400">
+                <div className="px-3.5 py-1 text-[11px] font-medium text-[#71717a]">
                   Special reports
                 </div>
                 {SPECIAL_REPORTS.map((r) => (
@@ -186,7 +184,7 @@ export function AdvancedModeOverlay({
                       setReportMenuOpen(false);
                     }}
                     className={`w-full text-left px-3.5 py-2 text-xs hover:bg-white/[0.06] transition ${
-                      reportId === r.id ? "text-white font-semibold bg-[#7c6df6]/15" : "text-slate-300"
+                      reportId === r.id ? "text-white font-semibold bg-[#18181b]" : "text-slate-300"
                     }`}
                   >
                     {r.label}
@@ -209,28 +207,27 @@ export function AdvancedModeOverlay({
         </div>
       </header>
 
-      {/* SPECIAL LAYOUT: SUBSCRIBER COUNT */}
       {reportId === "live_subscriber_count" ? (
         <div className="flex-1 overflow-y-auto flex flex-col items-center pb-10">
-          <div className="w-full bg-gradient-to-b from-[#0d1220] to-[#06070a] border-b border-white/[0.08] py-8 flex flex-col items-center relative">
+          <div className="w-full bg-[#111113] border-b border-white/[0.08] py-8 flex flex-col items-center relative">
             <div className="inline-flex items-center gap-2 text-xs font-medium text-sky-400">
               <span className="h-2 w-2 rounded-full bg-sky-400 animate-pulse" />
               Live channel count
             </div>
-            <div className="mt-2 h-9 w-9 rounded-xl bg-[#7c6df6]/15 border border-[#7c6df6]/30 flex items-center justify-center">
-              <Radio className="w-5 h-5 text-[#c4b5fd]" />
+            <div className="mt-2 h-9 w-9 rounded-xl bg-[#18181b] border border-[#fafafa]/30 flex items-center justify-center">
+              <Radio className="w-5 h-5 text-[#fafafa]" />
             </div>
 
-            <div className="translate-y-10 h-20 w-20 rounded-full p-[2px] bg-gradient-to-br from-[#7c6df6] via-[#38bdf8] to-[#fb7185] shadow-xl">
+            <div className="translate-y-10 h-20 w-20 rounded-full p-[2px] bg-[#18181b] border border-[#3f3f46] shadow-xl">
               {data.channel.avatarUrl ? (
                 <img
                   src={data.channel.avatarUrl}
                   alt={data.channel.name}
                   referrerPolicy="no-referrer"
-                  className="h-full w-full rounded-full object-cover bg-[#06070a]"
+                  className="h-full w-full rounded-full object-cover bg-[#09090b]"
                 />
               ) : (
-                <div className="h-full w-full rounded-full bg-[#0d1017] flex items-center justify-center text-2xl font-bold">
+                <div className="h-full w-full rounded-full bg-[#111113] flex items-center justify-center text-2xl font-bold">
                   {data.channel.avatarInitials}
                 </div>
               )}
@@ -241,7 +238,7 @@ export function AdvancedModeOverlay({
             <div className="text-sm font-medium text-slate-300">
               {data.channel.name} · {data.channel.handle}
             </div>
-            <div className="font-mono-num text-6xl sm:text-7xl font-bold tracking-tight text-gradient-aurora">
+            <div className="font-mono-num text-6xl sm:text-7xl font-bold tracking-tight text-[#fafafa]">
               {(data.channel.totalSubscribers + liveSubOffset).toLocaleString()}
             </div>
             <div className="text-xs text-slate-400">Total subscribers</div>
@@ -261,7 +258,7 @@ export function AdvancedModeOverlay({
                     value={range}
                     onChange={(e) => onRangeChange(e.target.value as DateRangePreset)}
                     aria-label="Channel growth date range"
-                    className="rounded-xl bg-[#0d1017] border border-white/15 px-3 py-1.5 text-xs text-white"
+                    className="rounded-xl bg-[#111113] border border-[#27272a] px-3 py-1.5 text-xs text-white"
                   >
                     <option value="7d">Last 7 days</option>
                     <option value="28d">Last 28 days</option>
@@ -291,12 +288,11 @@ export function AdvancedModeOverlay({
         </div>
       ) : (
         <div className="flex-1 flex min-h-0 overflow-hidden">
-          {/* Left Controls Sidebar */}
           {sidebarOpen && (
-            <aside className="w-64 shrink-0 border-r border-white/[0.08] bg-[#0a0d14] p-4 overflow-y-auto space-y-4 text-xs">
+            <aside className="w-64 shrink-0 border-r border-[#27272a] bg-[#111113] p-4 overflow-y-auto space-y-4 text-xs">
               <div className="space-y-1">
                 <label className="text-slate-400 block">Channel</label>
-                <div className="rounded-xl bg-[#0d1017] border border-white/10 px-3 py-2 text-white flex items-center gap-2">
+                <div className="rounded-xl bg-[#18181b] border border-[#27272a] px-3 py-2 text-white flex items-center gap-2">
                   {data.channel.avatarUrl ? (
                     <img
                       src={data.channel.avatarUrl}
@@ -314,7 +310,7 @@ export function AdvancedModeOverlay({
                 <select
                   value={range}
                   onChange={(e) => onRangeChange(e.target.value as DateRangePreset)}
-                  className="w-full rounded-xl bg-[#0d1017] border border-white/15 px-3 py-2 text-white"
+                  className="w-full rounded-xl bg-[#18181b] border border-[#27272a] px-3 py-2 text-white"
                 >
                   {Object.entries(DATE_RANGE_META).map(([k, m]) => (
                     <option key={k} value={k}>
@@ -329,7 +325,7 @@ export function AdvancedModeOverlay({
                 <select
                   value={reportId}
                   onChange={(e) => onReportChange(e.target.value as AdvancedReportId)}
-                  className="w-full rounded-xl bg-[#0d1017] border border-white/15 px-3 py-2 text-white"
+                  className="w-full rounded-xl bg-[#18181b] border border-[#27272a] px-3 py-2 text-white"
                 >
                   <option value="top_content_28d">Content</option>
                   <option value="traffic_sources_28d">Traffic source</option>
@@ -348,7 +344,7 @@ export function AdvancedModeOverlay({
                       <input
                         type="checkbox"
                         checked={checked}
-                        className="accent-[#7c6df6]"
+                        className="accent-[#fafafa]"
                         onChange={() =>
                           setVisibleMetrics((prev) =>
                             checked
@@ -367,7 +363,7 @@ export function AdvancedModeOverlay({
 
               <div className="space-y-1">
                 <label className="text-slate-400 block">Filter</label>
-                <div className="flex items-center gap-2 rounded-xl bg-[#0d1017] border border-white/15 px-2.5 py-2">
+                <div className="flex items-center gap-2 rounded-xl bg-[#18181b] border border-[#27272a] px-2.5 py-2">
                   <Search className="w-3.5 h-3.5 text-slate-400" />
                   <input
                     value={filterText}
@@ -380,7 +376,6 @@ export function AdvancedModeOverlay({
             </aside>
           )}
 
-          {/* Main Advanced Canvas */}
           <div className="flex-1 overflow-y-auto p-6 space-y-6">
             {reportId === "realtime_performance" ? (
               <>
@@ -395,7 +390,7 @@ export function AdvancedModeOverlay({
                   <button
                     type="button"
                     onClick={handleExport}
-                    className="btn-aurora inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-semibold"
+                    className="btn-primary inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-semibold"
                   >
                     <Download className="w-3.5 h-3.5" />
                     Export CSV
@@ -405,7 +400,7 @@ export function AdvancedModeOverlay({
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                   <div className="studio-card p-5 space-y-3">
                     <div className="text-xs text-slate-400">Views · Latest 48 hours</div>
-                    <div className="font-mono-num text-3xl font-bold text-gradient-aurora">
+                    <div className="font-mono-num text-3xl font-bold text-[#fafafa]">
                       {(data.overview.realtime48hTotal + live48hOffset).toLocaleString()}
                     </div>
                     <HourlyBarChart bars={data.overview.realtime48hBars} height={110} />
@@ -434,14 +429,7 @@ export function AdvancedModeOverlay({
                         <tr key={row.id} className="hover:bg-white/[0.04]">
                           <td className="p-3.5">
                             <div className="flex items-center gap-3">
-                              <div
-                                className="h-9 w-16 rounded-md shrink-0 relative overflow-hidden ring-1 ring-white/10"
-                                style={{
-                                  background: row.thumbGradient
-                                    ? `linear-gradient(135deg, ${row.thumbGradient[0]}, ${row.thumbGradient[1]})`
-                                    : "#0d1017",
-                                }}
-                              >
+                              <div className="h-9 w-16 rounded-md shrink-0 relative overflow-hidden ring-1 ring-white/10 bg-[#18181b]">
                                 {row.thumbnailUrl && (
                                   <img
                                     src={row.thumbnailUrl}
@@ -482,7 +470,7 @@ export function AdvancedModeOverlay({
                     <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer mr-1">
                       <input
                         type="checkbox"
-                        className="accent-[#7c6df6]"
+                        className="accent-[#fafafa]"
                         checked={showChart}
                         onChange={(e) => setShowChart(e.target.checked)}
                       />
@@ -491,7 +479,7 @@ export function AdvancedModeOverlay({
                     <select
                       value={chartType}
                       onChange={(e) => setChartType(e.target.value as "line" | "bar")}
-                      className="rounded-xl bg-[#0d1017] border border-white/15 px-2.5 py-1.5 text-xs text-white"
+                      className="rounded-xl bg-[#111113] border border-[#27272a] px-2.5 py-1.5 text-xs text-white"
                     >
                       <option value="line">Line chart</option>
                       <option value="bar">Bar chart</option>
@@ -499,7 +487,7 @@ export function AdvancedModeOverlay({
                     <select
                       value={granularity}
                       onChange={(e) => setGranularity(e.target.value as "daily" | "weekly")}
-                      className="rounded-xl bg-[#0d1017] border border-white/15 px-2.5 py-1.5 text-xs text-white"
+                      className="rounded-xl bg-[#111113] border border-[#27272a] px-2.5 py-1.5 text-xs text-white"
                     >
                       <option value="daily">Daily</option>
                       <option value="weekly">Weekly</option>
@@ -509,7 +497,7 @@ export function AdvancedModeOverlay({
                       onClick={() => setSaved((v) => !v)}
                       title="Save report"
                       className={`p-2 rounded-full border border-white/15 hover:bg-white/[0.08] ${
-                        saved ? "text-[#c4b5fd] border-[#7c6df6]/40" : "text-slate-300"
+                        saved ? "text-[#fafafa] border-[#fafafa]" : "text-slate-300"
                       }`}
                     >
                       <Bookmark className="w-4 h-4" />
@@ -517,7 +505,7 @@ export function AdvancedModeOverlay({
                     <button
                       type="button"
                       onClick={handleExport}
-                      className="btn-aurora inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full font-semibold text-xs"
+                      className="btn-primary inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full font-semibold text-xs"
                     >
                       <Download className="w-3.5 h-3.5" />
                       Export CSV
@@ -596,7 +584,7 @@ export function AdvancedModeOverlay({
                             <td className="p-3">
                               <input
                                 type="checkbox"
-                                className="accent-[#7c6df6]"
+                                className="accent-[#fafafa]"
                                 checked={checked}
                                 onChange={() =>
                                   setSelectedIds((prev) =>
@@ -608,14 +596,7 @@ export function AdvancedModeOverlay({
                             <td className="p-3">
                               <div className="flex items-center gap-3">
                                 {(row.thumbnailUrl || row.thumbGradient) && (
-                                  <div
-                                    className="h-9 w-16 rounded-md shrink-0 relative overflow-hidden ring-1 ring-white/10"
-                                    style={{
-                                      background: row.thumbGradient
-                                        ? `linear-gradient(135deg, ${row.thumbGradient[0]}, ${row.thumbGradient[1]})`
-                                        : "#0d1017",
-                                    }}
-                                  >
+                                  <div className="h-9 w-16 rounded-md shrink-0 relative overflow-hidden ring-1 ring-white/10 bg-[#18181b]">
                                     {row.thumbnailUrl && (
                                       <img
                                         src={row.thumbnailUrl}

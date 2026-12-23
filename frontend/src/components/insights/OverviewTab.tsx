@@ -7,7 +7,7 @@ import { DeltaBadge } from "./DeltaBadge";
 import { EmptyState } from "./EmptyState";
 import { HourlyBarChart } from "./HourlyBarChart";
 import { ProportionBar } from "./ProportionBar";
-import { ProcessingClockHint, TimeSeriesChart } from "./TimeSeriesChart";
+import { TimeSeriesChart } from "./TimeSeriesChart";
 import type {
   AdvancedReportId,
   DateRangePreset,
@@ -26,10 +26,7 @@ function VideoThumb({
   const dims = size === "md" ? "h-12 w-20 rounded-lg" : "h-9 w-16 rounded-md";
   return (
     <div
-      className={`${dims} shrink-0 relative overflow-hidden bg-[#0d1017] ring-1 ring-white/10`}
-      style={{
-        background: `linear-gradient(135deg, ${item.thumbGradient[0]}, ${item.thumbGradient[1]})`,
-      }}
+      className={`${dims} shrink-0 relative overflow-hidden bg-[#18181b] ring-1 ring-white/10`}
     >
       {item.thumbnailUrl && (
         <img
@@ -176,7 +173,7 @@ export function OverviewTab({
                   {(data.channel.totalSubscribers + liveSubOffset).toLocaleString("en-US")}
                 </div>
               </div>
-              <span className="text-xs text-[#c4b5fd]">See live count</span>
+              <span className="text-xs text-[#fafafa]">See live count</span>
             </button>
 
             <div
@@ -220,7 +217,7 @@ export function OverviewTab({
           <button
             type="button"
             onClick={() => onNavigateTab("hub_content")}
-            className="text-lg font-semibold hover:text-[#c4b5fd] inline-flex items-center gap-1"
+            className="text-lg font-semibold hover:text-[#fafafa] inline-flex items-center gap-1"
           >
             Content <ChevronRight className="w-4 h-4" />
           </button>
@@ -280,7 +277,7 @@ export function OverviewTab({
               <button
                 type="button"
                 onClick={() => onNavigateTab("hub_content")}
-                className="text-xs text-[#c4b5fd] hover:underline shrink-0"
+                className="text-xs text-[#fafafa] hover:underline shrink-0"
               >
                 All videos
               </button>
@@ -324,7 +321,7 @@ export function OverviewTab({
           <button
             type="button"
             onClick={() => onNavigateTab("hub_audience")}
-            className="text-lg font-semibold hover:text-[#c4b5fd] inline-flex items-center gap-1"
+            className="text-lg font-semibold hover:text-[#fafafa] inline-flex items-center gap-1"
           >
             Audience <ChevronRight className="w-4 h-4" />
           </button>
