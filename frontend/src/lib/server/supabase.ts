@@ -1,5 +1,5 @@
 import { fetchWithTimeout } from "./cookies";
-import type { ConnectedAccount, LiveTrackingStats } from "./types";
+import type { ConnectedAccount, LiveTrackingStats, Platform } from "./types";
 
 // ─── Supabase PostgREST Live Snapshot Helpers (zero extra dependencies) ──────
 export function getSupabaseConfig(): { url: string; key: string } | null {
@@ -58,7 +58,9 @@ export async function upsertTrackedChannel(params: {
 }
 
 export async function recordChannelSnapshot(acc: ConnectedAccount): Promise<boolean> {
-  if (!getSupabaseConfig() || acc.platform !== "youtube" || !acc.externalId) return false;
+  if (!getSupabaseConfig() || (acc.platform !== "youtube" && acc.platform !== "instagram") || !acc.externalId) {
+    return false;
+  }
   // Throttle to max 1 snapshot per 55s per channel
   const checkRes = await sbFetch(
     `channel_snapshots?channel_id=eq.${encodeURIComponent(acc.externalId)}&select=captured_at&order=captured_at.desc&limit=1`
@@ -93,8 +95,9 @@ export async function recordChannelSnapshot(acc: ConnectedAccount): Promise<bool
   return Boolean(ins?.ok);
 }
 
-
-export async function loadLiveSnapshotMetrics(channelIds: string[]): Promise<LiveTrackingStats> {
+export async function loadLiveSnapshotMetrics(
+  targets: Array<{ externalId: string; platform: Platform }>
+): Promise<LiveTrackingStats> {
   const enabled = Boolean(getSupabaseConfig());
   const emptyBuckets = Array.from({ length: 12 }, (_, idx) => {
     const minsAgo = (11 - idx) * 5;
@@ -106,56 +109,41 @@ export async function loadLiveSnapshotMetrics(channelIds: string[]): Promise<Liv
       total: 0,
     };
   });
-  if (!enabled || channelIds.length === 0) {
-    return {
-      enabled,
-      snapshotCount: 0,
-      trackingSince: null,
-      viewsLast60m: 0,
-      viewsLast48hSnapshot: 0,
-      viewsPerMin: 0,
-      viewsPerSec: 0,
-      buckets60m: emptyBuckets,
-    };
+  const emptyStats: LiveTrackingStats = {
+    enabled,
+    snapshotCount: 0,
+    trackingSince: null,
+    lastSnapshotAt: null,
+    viewsLast60m: 0,
+    viewsLast48hSnapshot: 0,
+    viewsPerMin: 0,
+    viewsPerSec: 0,
+    buckets60m: emptyBuckets,
+    perChannel: {},
+  };
+  if (!enabled || targets.length === 0) return emptyStats;
+
+  const platformById = new Map<string, Platform>();
+  for (const t of targets) {
+    if (t.externalId) platformById.set(t.externalId, t.platform);
   }
+  const channelIds = [...platformById.keys()];
+  if (channelIds.length === 0) return emptyStats;
 
   const since48h = new Date(Date.now() - 48 * 3600 * 1000).toISOString();
   const inClause = channelIds.map((id) => `"${id.replace(/"/g, "")}"`).join(",");
   const res = await sbFetch(
     `channel_snapshots?channel_id=in.(${encodeURIComponent(inClause)})&captured_at=gte.${encodeURIComponent(since48h)}&select=channel_id,views,captured_at&order=captured_at.asc&limit=3000`
   );
-  if (!res?.ok) {
-    return {
-      enabled,
-      snapshotCount: 0,
-      trackingSince: null,
-      viewsLast60m: 0,
-      viewsLast48hSnapshot: 0,
-      viewsPerMin: 0,
-      viewsPerSec: 0,
-      buckets60m: emptyBuckets,
-    };
-  }
+  if (!res?.ok) return emptyStats;
 
   const rows = (await res.json().catch(() => [])) as Array<{
     channel_id: string;
     views: number;
     captured_at: string;
   }>;
-  if (rows.length === 0) {
-    return {
-      enabled,
-      snapshotCount: 0,
-      trackingSince: null,
-      viewsLast60m: 0,
-      viewsLast48hSnapshot: 0,
-      viewsPerMin: 0,
-      viewsPerSec: 0,
-      buckets60m: emptyBuckets,
-    };
-  }
+  if (rows.length === 0) return emptyStats;
 
-  // Group by channel to compute deltas accurately
   const byCh = new Map<string, Array<{ views: number; ts: number }>>();
   for (const r of rows) {
     const list = byCh.get(r.channel_id) || [];
@@ -169,15 +157,19 @@ export async function loadLiveSnapshotMetrics(channelIds: string[]): Promise<Liv
   let viewsLast60m = 0;
   let rateViews = 0;
   let rateMinutes = 0;
-  const bucketTotals = Array(12).fill(0) as number[];
+  const bucketYT = Array(12).fill(0) as number[];
+  const bucketIG = Array(12).fill(0) as number[];
+  const bucketFB = Array(12).fill(0) as number[];
+  const perChannel: Record<string, { views48h: number; viewsPerMin: number }> = {};
 
-  for (const pts of byCh.values()) {
+  for (const [chId, pts] of byCh.entries()) {
     if (pts.length < 2) continue;
+    const platform = platformById.get(chId) || "youtube";
     const first = pts[0];
     const last = pts[pts.length - 1];
-    viewsLast48hSnapshot += Math.max(0, last.views - first.views);
+    const ch48h = Math.max(0, last.views - first.views);
+    viewsLast48hSnapshot += ch48h;
 
-    // 60m delta + 5-min bucket deltas
     const recentPts = pts.filter((p) => p.ts >= oneHourAgo);
     if (recentPts.length >= 2) {
       viewsLast60m += Math.max(0, recentPts[recentPts.length - 1].views - recentPts[0].views);
@@ -189,26 +181,33 @@ export async function loadLiveSnapshotMetrics(channelIds: string[]): Promise<Liv
       const delta = Math.max(0, cur.views - prev.views);
       const minsAgo = (now - cur.ts) / 60_000;
       const idx = Math.min(11, Math.max(0, 11 - Math.floor(minsAgo / 5)));
-      bucketTotals[idx] += delta;
+      if (platform === "instagram") bucketIG[idx] += delta;
+      else if (platform === "facebook") bucketFB[idx] += delta;
+      else bucketYT[idx] += delta;
     }
 
-    // Velocity rate over last 15-60 mins (or full span if shorter)
     const refPt = recentPts.length >= 2 ? recentPts[0] : first;
     const elapsedMin = Math.max(1, (last.ts - refPt.ts) / 60_000);
-    rateViews += Math.max(0, last.views - refPt.views);
+    const chDelta = Math.max(0, last.views - refPt.views);
+    const chRate = Number((chDelta / elapsedMin).toFixed(2));
+    perChannel[chId] = { views48h: ch48h, viewsPerMin: chRate };
+    rateViews += chDelta;
     rateMinutes = Math.max(rateMinutes, elapsedMin);
   }
 
   const viewsPerMin = rateMinutes > 0 ? Number((rateViews / rateMinutes).toFixed(2)) : 0;
   const viewsPerSec = Number((viewsPerMin / 60).toFixed(4));
-  const buckets60m = bucketTotals.map((yt, idx) => {
+  const buckets60m = Array.from({ length: 12 }, (_, idx) => {
     const minsAgo = (11 - idx) * 5;
+    const youtube = bucketYT[idx];
+    const instagram = bucketIG[idx];
+    const facebook = bucketFB[idx];
     return {
       label: minsAgo === 0 ? "Now" : `-${minsAgo}m`,
-      youtube: yt,
-      instagram: 0,
-      facebook: 0,
-      total: yt,
+      youtube,
+      instagram,
+      facebook,
+      total: youtube + instagram + facebook,
     };
   });
 
@@ -216,10 +215,12 @@ export async function loadLiveSnapshotMetrics(channelIds: string[]): Promise<Liv
     enabled,
     snapshotCount: rows.length,
     trackingSince: rows[0]?.captured_at || null,
+    lastSnapshotAt: rows[rows.length - 1]?.captured_at || null,
     viewsLast60m,
     viewsLast48hSnapshot,
     viewsPerMin,
     viewsPerSec,
     buckets60m,
+    perChannel,
   };
 }

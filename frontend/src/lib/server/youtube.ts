@@ -246,6 +246,17 @@ export function buildPulse(
         }>)
       : [];
 
+  const emptyBuckets = Array.from({ length: 12 }, (_, idx) => {
+    const minsAgo = (11 - idx) * 5;
+    return {
+      label: minsAgo === 0 ? "Now" : `-${minsAgo}m`,
+      youtube: 0,
+      instagram: 0,
+      facebook: 0,
+      total: 0,
+    };
+  });
+
   return {
     syncedAt: new Date(now).toISOString(),
     nextSyncAt: new Date(now + INTERVAL_SEC * 1000).toISOString(),
@@ -255,17 +266,18 @@ export function buildPulse(
     totalFollowers,
     deltaSinceLastSync: 0,
     byPlatform,
-    buckets60m: liveTracking && liveTracking.snapshotCount >= 2 ? liveTracking.buckets60m : buckets60m,
+    buckets60m: liveTracking ? liveTracking.buckets60m : emptyBuckets,
     dailyVelocity,
     liveTracking: liveTracking || {
       enabled: Boolean(getSupabaseConfig()),
       snapshotCount: 0,
       trackingSince: null,
+      lastSnapshotAt: null,
       viewsLast60m: 0,
       viewsLast48hSnapshot: 0,
       viewsPerMin: 0,
       viewsPerSec: 0,
-      buckets60m,
+      buckets60m: emptyBuckets,
     },
     liveSources: realSources.length > 0 ? realSources : liveSources,
     activeAccounts: accounts,

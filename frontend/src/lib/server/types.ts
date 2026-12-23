@@ -91,11 +91,13 @@ export interface LiveTrackingStats {
   enabled: boolean;
   snapshotCount: number;
   trackingSince: string | null;
+  lastSnapshotAt?: string | null;
   viewsLast60m: number;
   viewsLast48hSnapshot: number;
   viewsPerMin: number;
   viewsPerSec: number;
   buckets60m: Array<{ label: string; youtube: number; instagram: number; facebook: number; total: number }>;
+  perChannel?: Record<string, { views48h: number; viewsPerMin: number }>;
 }
 
 export const TRAFFIC_LABELS: Record<string, string> = {

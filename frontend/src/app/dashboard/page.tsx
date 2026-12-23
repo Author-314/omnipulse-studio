@@ -22,6 +22,7 @@ interface LivePulseData {
     enabled: boolean;
     snapshotCount: number;
     trackingSince: string | null;
+    lastSnapshotAt?: string | null;
     viewsLast60m: number;
     viewsLast48hSnapshot: number;
     viewsPerMin: number;
@@ -176,9 +177,19 @@ export default function LivePulsePage() {
       </header>
 
       {pulse.youtubeSyncError && (
-        <div className="rounded-lg bg-amber-500/10 border border-amber-500/30 px-4 py-3 text-xs text-amber-200 flex items-start gap-2.5 leading-relaxed">
-          <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-          <span>{pulse.youtubeSyncError}</span>
+        <div className="rounded-lg bg-amber-500/10 border border-amber-500/30 px-4 py-3 text-xs text-amber-200 flex flex-wrap items-start justify-between gap-2.5 leading-relaxed">
+          <div className="flex items-start gap-2.5 min-w-0 flex-1">
+            <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+            <span>{pulse.youtubeSyncError}</span>
+          </div>
+          {(pulse.youtubeSyncError.toLowerCase().includes("instagram") || pulse.youtubeSyncError.includes("#10")) && (
+            <Link
+              href="/accounts"
+              className="shrink-0 text-xs font-medium text-[#fafafa] underline underline-offset-4 hover:text-amber-200"
+            >
+              Reconnect on Accounts
+            </Link>
+          )}
         </div>
       )}
 
@@ -205,6 +216,7 @@ export default function LivePulsePage() {
 
         {(["youtube", "instagram", "facebook"] as Platform[]).map((p) => {
           const stat = pulse.byPlatform[p];
+          const showTotalPrimary = p === "instagram" && stat.views48h === 0 && (stat.totalViews ?? 0) > 0;
           return (
             <div key={p} className="studio-card p-5">
               <div className="flex items-center justify-between">
@@ -217,10 +229,10 @@ export default function LivePulsePage() {
                 </span>
               </div>
               <div className="font-mono-num text-2xl font-semibold mt-2 text-[#fafafa]">
-                {fmtCompact(stat.views48h)}
+                {fmtCompact(showTotalPrimary ? (stat.totalViews ?? 0) : stat.views48h)}
               </div>
               <div className="text-xs text-[#71717a] mt-1.5 font-mono-num">
-                {fmtCompact(stat.totalViews ?? 0)} lifetime
+                {showTotalPrimary ? "total reel views" : `48h · ${fmtCompact(stat.totalViews ?? 0)} lifetime`}
               </div>
             </div>
           );
@@ -257,25 +269,58 @@ export default function LivePulsePage() {
               </span>
             </div>
           </div>
-          <div className="h-64">
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={chartSeries}>
-                <XAxis dataKey="label" stroke="#71717a" fontSize={11} tickLine={false} axisLine={{ stroke: "#27272a" }} />
-                <YAxis stroke="#71717a" fontSize={11} tickLine={false} axisLine={false} />
-                <Tooltip
-                  contentStyle={{
-                    background: "#18181b",
-                    border: "1px solid #3f3f46",
-                    borderRadius: 8,
-                    fontSize: 12,
-                  }}
-                />
-                <Area type="monotone" dataKey="youtube" stackId="1" stroke="#fafafa" strokeWidth={1.75} fill="#fafafa" fillOpacity={0.08} />
-                <Area type="monotone" dataKey="instagram" stackId="1" stroke="#f59e0b" strokeWidth={1.75} fill="#f59e0b" fillOpacity={0.1} />
-                <Area type="monotone" dataKey="facebook" stackId="1" stroke="#38bdf8" strokeWidth={1.75} fill="#38bdf8" fillOpacity={0.1} />
-              </AreaChart>
-            </ResponsiveContainer>
-          </div>
+          {chartMode === "live60m" && chartSeries.every((b) => b.total === 0) ? (
+            <div className="h-64 rounded-lg border border-[#27272a] bg-[#09090b] flex flex-col items-center justify-center text-center px-6 gap-2.5">
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-mono-num px-2.5 py-1 rounded-full bg-[#111113] border border-[#27272a] text-[#d4d4d8]">
+                <span className="w-1.5 h-1.5 rounded-full bg-[#f59e0b]" />
+                Collecting live ticks · {lt?.snapshotCount ?? 0} snaps
+                {lt?.lastSnapshotAt ? ` · last ${new Date(lt.lastSnapshotAt).toLocaleTimeString()}` : ""}
+              </span>
+              <p className="text-xs text-[#a1a1aa] max-w-md">
+                No view delta recorded in the last 60 minutes yet. Keep this tab open or ping{" "}
+                <code className="text-[#fafafa]">/api/cron/snapshot</code> every 5m for always-on velocity.
+              </p>
+              <div className="flex items-center gap-2 mt-1">
+                <button
+                  type="button"
+                  onClick={handleManualSync}
+                  disabled={syncing}
+                  className="btn-primary text-xs px-3 py-1.5 disabled:opacity-50"
+                >
+                  Sync now
+                </button>
+                {hasDaily && (
+                  <button
+                    type="button"
+                    onClick={() => setChartMode("daily14d")}
+                    className="btn-secondary text-xs px-3 py-1.5"
+                  >
+                    View 14 days
+                  </button>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="h-64">
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart data={chartSeries}>
+                  <XAxis dataKey="label" stroke="#71717a" fontSize={11} tickLine={false} axisLine={{ stroke: "#27272a" }} />
+                  <YAxis stroke="#71717a" fontSize={11} tickLine={false} axisLine={false} />
+                  <Tooltip
+                    contentStyle={{
+                      background: "#18181b",
+                      border: "1px solid #3f3f46",
+                      borderRadius: 8,
+                      fontSize: 12,
+                    }}
+                  />
+                  <Area type="monotone" dataKey="youtube" stackId="1" stroke="#fafafa" strokeWidth={1.75} fill="#fafafa" fillOpacity={0.08} />
+                  <Area type="monotone" dataKey="instagram" stackId="1" stroke="#f59e0b" strokeWidth={1.75} fill="#f59e0b" fillOpacity={0.1} />
+                  <Area type="monotone" dataKey="facebook" stackId="1" stroke="#38bdf8" strokeWidth={1.75} fill="#38bdf8" fillOpacity={0.1} />
+                </AreaChart>
+              </ResponsiveContainer>
+            </div>
+          )}
         </div>
 
         <div className="studio-card p-5">
@@ -360,7 +405,11 @@ export default function LivePulsePage() {
                 </div>
                 <div className="pt-2.5 border-t border-[#27272a] flex justify-between text-xs font-mono-num">
                   <span className="text-[#d4d4d8]">{fmtCompact(acc.followers)}</span>
-                  <span className="text-[#22c55e]">{fmtCompact(acc.viewsLast48h)} (48h)</span>
+                  <span className="text-[#22c55e]">
+                    {acc.platform === "instagram" && acc.viewsLast48h === 0 && (acc.totalViews ?? 0) > 0
+                      ? `${fmtCompact(acc.totalViews ?? 0)} total`
+                      : `${fmtCompact(acc.viewsLast48h)} (48h)`}
+                  </span>
                 </div>
               </div>
             ))}

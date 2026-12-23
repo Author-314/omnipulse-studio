@@ -7,8 +7,8 @@
 - Each item includes date + "Do instead".
 
 ## Execution & Validation (Highest Priority)
-1. **[2026-12-23] GitHub MCP Server appears missing after chat compaction**
-   Do instead: load the GitHub MCP Server skill via `lookup_skills` (and expand `push_files`/`get_commit`) before concluding GitHub is disconnected or falling back to local git scripts.
+1. **[2026-12-23] GitHub MCP Server appears missing after chat compaction or on a new turn**
+   Do instead: call `lookup_skills` for the GitHub MCP Server skill AND/OR `retriever:expand_tools` on `push_files` before ever claiming GitHub is unavailable or falling back to local git commands.
 2. **[2026-12-23] Always verify live Vercel production routes after pushing**
    Do instead: poll every modified route (`/`, `/dashboard`, `/accounts`, `/analytics/hub_overview`, `/scheduler`, `/how-to`, `/api/health`) until the new build is live and confirm HTTP 200 before claiming success.
 3. **[2026-12-23] Check shared component props across all tabs before pushing**
