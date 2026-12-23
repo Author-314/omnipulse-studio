@@ -230,11 +230,12 @@ async function fetchInstagramAccountMetrics(
   media: IgMediaParsed[];
   error?: string;
 }> {
-  const parseInsightMap = (insData?: Array<{ name?: string; values?: Array<{ value?: number }> }>) => {
+  type InsightRow = { name?: string; values?: Array<{ value?: number }>; total_value?: { value?: number } };
+  const parseInsightMap = (insData?: InsightRow[]) => {
     const out: Record<string, number> = {};
     for (const row of insData || []) {
       if (!row?.name) continue;
-      const val = Number(row.values?.[0]?.value ?? 0);
+      const val = Number(row.total_value?.value ?? row.values?.[0]?.value ?? 0);
       if (Number.isFinite(val)) out[row.name] = val;
     }
     return out;
@@ -251,92 +252,110 @@ async function fetchInstagramAccountMetrics(
     timestamp?: string;
     like_count?: number;
     comments_count?: number;
-    insights?: { data?: Array<{ name?: string; values?: Array<{ value?: number }> }> };
+    insights?: { data?: InsightRow[] };
   };
 
+  const graphBase = "https://graph.facebook.com/v22.0";
   const baseFields = "id,caption,media_type,media_product_type,thumbnail_url,media_url,permalink,timestamp,like_count,comments_count";
   let items: RawIgMedia[] = [];
-  let errMsg: string | undefined;
+  let mediaErr: string | undefined;
+  let insightErr: string | undefined;
 
-  // Try nested media insights first (single fast round-trip)
+  // Try nested media insights first (single fast round-trip on Graph API v22.0)
   const nestedFields = `${baseFields},insights.metric(views,reach,saved,shares)`;
   let mRes = await fetchWithTimeout(
-    `https://graph.facebook.com/v21.0/${encodeURIComponent(igId)}/media?fields=${encodeURIComponent(nestedFields)}&limit=${limit}&access_token=${encodeURIComponent(accessToken)}`,
+    `${graphBase}/${encodeURIComponent(igId)}/media?fields=${encodeURIComponent(nestedFields)}&limit=${limit}&access_token=${encodeURIComponent(accessToken)}`,
     undefined,
     9000
   );
 
-  if (!mRes.ok) {
-    // Fallback without nested insights if a media type rejects one of the nested metrics
+  if (mRes.ok) {
+    const mJson = (await mRes.json().catch(() => ({ data: [] }))) as { data?: RawIgMedia[] };
+    items = mJson.data || [];
+  } else {
+    // Fallback: fetch media list without nested insights, then query per-media insights safely
     mRes = await fetchWithTimeout(
-      `https://graph.facebook.com/v21.0/${encodeURIComponent(igId)}/media?fields=${encodeURIComponent(baseFields)}&limit=${limit}&access_token=${encodeURIComponent(accessToken)}`,
+      `${graphBase}/${encodeURIComponent(igId)}/media?fields=${encodeURIComponent(baseFields)}&limit=${limit}&access_token=${encodeURIComponent(accessToken)}`,
       undefined,
       9000
     );
     if (mRes.ok) {
       const mJson = (await mRes.json().catch(() => ({ data: [] }))) as { data?: RawIgMedia[] };
       items = mJson.data || [];
-      // Fetch per-media views/reach/saved/shares in parallel for up to 25 most recent items
-      await Promise.all(
-        items.slice(0, 25).map(async (item) => {
+    } else {
+      const eBody = (await mRes.json().catch(() => ({}))) as { error?: { message?: string } };
+      mediaErr = eBody?.error?.message || `HTTP ${mRes.status}`;
+    }
+  }
+
+  const missingInsights = items.filter((m) => !m.insights?.data?.length).slice(0, 35);
+  if (missingInsights.length > 0) {
+    await Promise.all(
+      missingInsights.map(async (item) => {
+        const metricSets = ["views,reach,saved,shares", "views,reach", "views", "plays,reach"];
+        for (const metrics of metricSets) {
           try {
-            let iRes = await fetchWithTimeout(
-              `https://graph.facebook.com/v21.0/${encodeURIComponent(item.id)}/insights?metric=views,reach,saved,shares&access_token=${encodeURIComponent(accessToken)}`,
+            const iRes = await fetchWithTimeout(
+              `${graphBase}/${encodeURIComponent(item.id)}/insights?metric=${encodeURIComponent(metrics)}&access_token=${encodeURIComponent(accessToken)}`,
               undefined,
               6000
             );
-            if (!iRes.ok) {
-              iRes = await fetchWithTimeout(
-                `https://graph.facebook.com/v21.0/${encodeURIComponent(item.id)}/insights?metric=views,reach&access_token=${encodeURIComponent(accessToken)}`,
-                undefined,
-                6000
-              );
-            }
             if (iRes.ok) {
-              const iJson = (await iRes.json().catch(() => ({ data: [] }))) as {
-                data?: Array<{ name?: string; values?: Array<{ value?: number }> }>;
-              };
-              item.insights = { data: iJson.data || [] };
+              const iJson = (await iRes.json().catch(() => ({ data: [] }))) as { data?: InsightRow[] };
+              if (Array.isArray(iJson.data) && iJson.data.length > 0) {
+                item.insights = { data: iJson.data };
+                return;
+              }
+            } else if (!insightErr) {
+              const eBody = (await iRes.json().catch(() => ({}))) as { error?: { message?: string } };
+              if (eBody?.error?.message) insightErr = eBody.error.message;
             }
           } catch {
-            // ignore individual media insight failure
+            // try next metric set
           }
-        })
-      );
-    } else {
-      const eBody = (await mRes.json().catch(() => ({}))) as { error?: { message?: string } };
-      errMsg = eBody?.error?.message || `HTTP ${mRes.status}`;
-    }
-  } else {
-    const mJson = (await mRes.json().catch(() => ({ data: [] }))) as { data?: RawIgMedia[] };
-    items = mJson.data || [];
+        }
+      })
+    );
   }
 
-  // Account-level views over last 28d (Meta v21+ unified views metric)
+  // Account-level views over last 28d (Meta v22.0 unified views / total_views)
   let accountViews28d = 0;
+  let accInsErr: string | undefined;
   try {
     const until = Math.floor(Date.now() / 1000);
     const since = until - 28 * 86400;
-    const accInsRes = await fetchWithTimeout(
-      `https://graph.facebook.com/v21.0/${encodeURIComponent(igId)}/insights?metric=views&period=day&metric_type=total_value&since=${since}&until=${until}&access_token=${encodeURIComponent(accessToken)}`,
-      undefined,
-      6000
-    );
-    if (accInsRes.ok) {
-      const accInsJson = (await accInsRes.json().catch(() => ({ data: [] }))) as {
-        data?: Array<{ name?: string; total_value?: { value?: number } }>;
-      };
-      const vRow = (accInsJson.data || []).find((d) => d.name === "views");
-      accountViews28d = Number(vRow?.total_value?.value ?? 0);
+    for (const accMetric of ["views", "total_views"]) {
+      const accInsRes = await fetchWithTimeout(
+        `${graphBase}/${encodeURIComponent(igId)}/insights?metric=${accMetric}&period=day&metric_type=total_value&since=${since}&until=${until}&access_token=${encodeURIComponent(accessToken)}`,
+        undefined,
+        6000
+      );
+      if (accInsRes.ok) {
+        const accInsJson = (await accInsRes.json().catch(() => ({ data: [] }))) as { data?: InsightRow[] };
+        const vRow = (accInsJson.data || []).find((d) => d.name === accMetric);
+        const val = Number(
+          vRow?.total_value?.value ??
+            (vRow?.values || []).reduce((s, p) => s + Number(p.value || 0), 0)
+        );
+        if (val > 0) {
+          accountViews28d = val;
+          break;
+        }
+      } else if (!accInsErr) {
+        const eBody = (await accInsRes.json().catch(() => ({}))) as { error?: { message?: string } };
+        if (eBody?.error?.message) accInsErr = eBody.error.message;
+      }
     }
   } catch {
     // ignore
   }
 
+  const errMsg = mediaErr || (items.every((m) => !m.insights?.data?.length) ? insightErr || accInsErr : undefined);
+
   const nowMs = Date.now();
   const parsed: IgMediaParsed[] = items.map((m, idx) => {
     const ins = parseInsightMap(m.insights?.data);
-    const views = Number(ins.views ?? ins.plays ?? ins.impressions ?? 0);
+    const views = Number(ins.views ?? ins.total_views ?? ins.plays ?? ins.impressions ?? 0);
     const reach = Number(ins.reach ?? 0);
     const saved = Number(ins.saved ?? 0);
     const shares = Number(ins.shares ?? 0);
@@ -399,24 +418,34 @@ async function fetchInstagramAccountMetrics(
   };
 }
 
-async function refreshMetaAccounts(req: NextRequest, accounts: ConnectedAccount[]): Promise<ConnectedAccount[]> {
-  const metaTok = readMetaTokenCookie(req);
-  if (!metaTok?.accessToken) return accounts;
+async function refreshMetaAccounts(
+  req: NextRequest,
+  accounts: ConnectedAccount[]
+): Promise<{ accounts: ConnectedAccount[]; error?: string }> {
   const igAccounts = accounts.filter((a) => a.platform === "instagram" && a.externalId);
-  if (igAccounts.length === 0) return accounts;
+  if (igAccounts.length === 0) return { accounts };
+  const metaTok = readMetaTokenCookie(req);
+  if (!metaTok?.accessToken) {
+    return {
+      accounts,
+      error: "Instagram token cookie missing or expired. Reconnect Instagram on /accounts to scrape views.",
+    };
+  }
 
   const updatedMap = new Map<string, Partial<ConnectedAccount>>();
+  let firstErr: string | undefined;
   await Promise.all(
     igAccounts.slice(0, 4).map(async (acc) => {
       try {
         const [profRes, metrics] = await Promise.all([
           fetchWithTimeout(
-            `https://graph.facebook.com/v21.0/${encodeURIComponent(acc.externalId)}?fields=id,username,name,profile_picture_url,followers_count,media_count&access_token=${encodeURIComponent(metaTok.accessToken)}`,
+            `https://graph.facebook.com/v22.0/${encodeURIComponent(acc.externalId)}?fields=id,username,name,profile_picture_url,followers_count,media_count&access_token=${encodeURIComponent(metaTok.accessToken)}`,
             undefined,
             6000
           ),
           fetchInstagramAccountMetrics(acc.externalId, metaTok.accessToken, 50),
         ]);
+        if (metrics.error && !firstErr) firstErr = `Instagram insights: ${metrics.error}`;
         const patch: Partial<ConnectedAccount> = {
           totalViews: metrics.totalViews,
           viewsLast48h: metrics.viewsLast48h,
@@ -446,8 +475,11 @@ async function refreshMetaAccounts(req: NextRequest, accounts: ConnectedAccount[
     })
   );
 
-  if (updatedMap.size === 0) return accounts;
-  return accounts.map((a) => (updatedMap.has(a.id) ? { ...a, ...updatedMap.get(a.id) } : a));
+  if (updatedMap.size === 0) return { accounts, error: firstErr };
+  return {
+    accounts: accounts.map((a) => (updatedMap.has(a.id) ? { ...a, ...updatedMap.get(a.id) } : a)),
+    error: firstErr,
+  };
 }
 
 function defaultPermissionsFor(platform: Platform): string[] {
@@ -2329,7 +2361,7 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
     if (targetAcc.platform === "instagram") {
       const [profRes, metrics] = await Promise.all([
         fetchWithTimeout(
-          `https://graph.facebook.com/v21.0/${encodeURIComponent(targetAcc.externalId)}?fields=id,username,name,profile_picture_url,followers_count,media_count&access_token=${encodeURIComponent(metaTok.accessToken)}`,
+          `https://graph.facebook.com/v22.0/${encodeURIComponent(targetAcc.externalId)}?fields=id,username,name,profile_picture_url,followers_count,media_count&access_token=${encodeURIComponent(metaTok.accessToken)}`,
           undefined,
           7000
         ),
@@ -2397,7 +2429,11 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
         {
           connected: true,
           platform: "instagram",
-          notice: metrics.error ? `Instagram Graph API note: ${metrics.error}` : undefined,
+          notice: metrics.error
+            ? `Instagram Graph API note: ${metrics.error}`
+            : metrics.totalViews === 0
+              ? `Fetched ${metrics.mediaCount} Instagram media item(s) with 0 views. Make sure instagram_manage_insights is enabled in Meta Unified Login config (${getInstagramUnifiedConfigId()}) and reconnect Instagram.`
+              : undefined,
           channel: {
             name: prof?.name || prof?.username || targetAcc.displayName,
             handle: prof?.username ? `@${prof.username}` : targetAcc.handle,
@@ -2665,7 +2701,9 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
     }
 
     if (session) {
-      accounts = await refreshMetaAccounts(req, accounts);
+      const metaRef = await refreshMetaAccounts(req, accounts);
+      accounts = metaRef.accounts;
+      if (metaRef.error && !youtubeSyncError) youtubeSyncError = metaRef.error;
     }
     const ytAccounts = accounts.filter((a) => a.platform === "youtube");
     if (session && ytAccounts.length > 0) {
@@ -2720,7 +2758,9 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
         accounts = yt.accounts;
         youtubeSyncError = yt.error;
       }
-      accounts = await refreshMetaAccounts(req, accounts);
+      const metaRef = await refreshMetaAccounts(req, accounts);
+      accounts = metaRef.accounts;
+      if (metaRef.error && !youtubeSyncError) youtubeSyncError = metaRef.error;
     }
     const res = NextResponse.json(
       { accounts, youtubeSyncError },
