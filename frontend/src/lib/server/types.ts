@@ -54,7 +54,6 @@ export interface ScheduledPost {
   createdAt: string;
 }
 
-
 export interface MetaTokenPayload {
   accessToken: string;
   expiresAt?: number;
@@ -88,7 +87,6 @@ export interface IgMediaParsed {
   live60mViews: number;
 }
 
-
 export interface LiveTrackingStats {
   enabled: boolean;
   snapshotCount: number;
@@ -117,4 +115,4 @@ export const TRAFFIC_LABELS: Record<string, string> = {
   ADVERTISING: "YouTube advertising",
 };
 
-export const PALETTE = ["#7c6df6", "#38bdf8", "#f97316", "#fb7185", "#34d399", "#c4b5fd"];
+export const PALETTE = ["#fafafa", "#38bdf8", "#f59e0b", "#22c55e", "#ef4444", "#a1a1aa"];

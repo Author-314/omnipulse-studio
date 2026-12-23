@@ -86,14 +86,16 @@ export default function SchedulerPage() {
   return (
     <div className="space-y-6">
       <header>
-        <div className="text-xs uppercase tracking-widest text-orange-400 font-medium">Unified Multi-Platform Queue</div>
-        <h1 className="text-2xl font-semibold tracking-tight mt-1">Schedule Posts, Videos & Shorts</h1>
+        <h1 className="text-2xl font-semibold tracking-tight text-[#fafafa]">Scheduler</h1>
+        <p className="text-sm text-[#a1a1aa] mt-1">
+          Queue Shorts, Reels, and posts across your connected channels.
+        </p>
       </header>
 
       <div className="grid grid-cols-1 lg:grid-cols-5 gap-6">
         <form onSubmit={handleSubmit} className="studio-card p-5 lg:col-span-2 space-y-4">
-          <div className="flex items-center gap-2 font-medium text-sm">
-            <CalendarPlus className="w-4 h-4 text-orange-400" /> New Scheduled Drop
+          <div className="flex items-center gap-2 font-medium text-sm text-[#fafafa]">
+            <CalendarPlus className="w-4 h-4 text-[#a1a1aa]" /> New scheduled drop
           </div>
 
           <input
@@ -101,7 +103,7 @@ export default function SchedulerPage() {
             placeholder="Title (e.g. Why GPUs Beat CPUs in 40s)"
             value={title}
             onChange={(e) => setTitle(e.target.value)}
-            className="w-full bg-[#111] border border-white/15 rounded-lg px-3 py-2 text-sm"
+            className="w-full bg-[#09090b] border border-[#27272a] focus:border-[#3f3f46] rounded-md px-3 py-2 text-sm text-[#fafafa] placeholder:text-[#71717a]"
           />
 
           <div className="grid grid-cols-3 gap-2">
@@ -110,8 +112,10 @@ export default function SchedulerPage() {
                 type="button"
                 key={f}
                 onClick={() => setFormat(f)}
-                className={`py-2 rounded-lg text-xs uppercase font-medium border ${
-                  format === f ? "bg-white text-black border-white" : "border-white/15 text-neutral-300"
+                className={`py-2 rounded-md text-xs font-medium capitalize border transition-colors ${
+                  format === f
+                    ? "bg-[#fafafa] text-[#09090b] border-[#fafafa]"
+                    : "bg-[#09090b] border-[#27272a] text-[#a1a1aa] hover:text-[#fafafa]"
                 }`}
               >
                 {f}
@@ -121,36 +125,36 @@ export default function SchedulerPage() {
 
           <textarea
             rows={3}
-            placeholder="Caption..."
+            placeholder="Caption"
             value={caption}
             onChange={(e) => setCaption(e.target.value)}
-            className="w-full bg-[#111] border border-white/15 rounded-lg px-3 py-2 text-sm"
+            className="w-full bg-[#09090b] border border-[#27272a] focus:border-[#3f3f46] rounded-md px-3 py-2 text-sm text-[#fafafa] placeholder:text-[#71717a]"
           />
 
           <input
             placeholder="Hashtags"
             value={hashtags}
             onChange={(e) => setHashtags(e.target.value)}
-            className="w-full bg-[#111] border border-white/15 rounded-lg px-3 py-2 text-sm"
+            className="w-full bg-[#09090b] border border-[#27272a] focus:border-[#3f3f46] rounded-md px-3 py-2 text-sm text-[#fafafa] placeholder:text-[#71717a]"
           />
 
           <input
             required
-            placeholder="Public HTTPS Media URL"
+            placeholder="Public HTTPS media URL"
             value={mediaUrl}
             onChange={(e) => setMediaUrl(e.target.value)}
-            className="w-full bg-[#111] border border-white/15 rounded-lg px-3 py-2 text-sm"
+            className="w-full bg-[#09090b] border border-[#27272a] focus:border-[#3f3f46] rounded-md px-3 py-2 text-sm text-[#fafafa] placeholder:text-[#71717a]"
           />
 
           <input
             type="datetime-local"
             value={scheduledAt}
             onChange={(e) => setScheduledAt(e.target.value)}
-            className="w-full bg-[#111] border border-white/15 rounded-lg px-3 py-2 text-sm"
+            className="w-full bg-[#09090b] border border-[#27272a] focus:border-[#3f3f46] rounded-md px-3 py-2 text-sm text-[#fafafa]"
           />
 
           <div className="space-y-2">
-            <div className="text-xs text-neutral-400">Target Accounts</div>
+            <div className="text-xs text-[#a1a1aa]">Target accounts</div>
             <div className="flex flex-wrap gap-2">
               {accounts.map((a) => {
                 const picked = selectedAccounts.includes(a.id);
@@ -159,8 +163,10 @@ export default function SchedulerPage() {
                     type="button"
                     key={a.id}
                     onClick={() => toggleAccount(a.id)}
-                    className={`px-2.5 py-1.5 rounded-lg text-xs border transition ${
-                      picked ? "border-white bg-white/15 text-white" : "border-white/10 text-neutral-400"
+                    className={`px-2.5 py-1.5 rounded-md text-xs border transition-colors ${
+                      picked
+                        ? "border-[#fafafa] bg-[#18181b] text-[#fafafa]"
+                        : "border-[#27272a] bg-[#09090b] text-[#a1a1aa] hover:text-[#fafafa]"
                     }`}
                   >
                     {a.handle} ({PLATFORM_META[a.platform].label})
@@ -170,56 +176,70 @@ export default function SchedulerPage() {
             </div>
           </div>
 
-          {message && <div className="text-xs text-emerald-400">{message}</div>}
+          {message && <div className="text-xs text-[#22c55e]">{message}</div>}
 
-          <button type="submit" className="w-full bg-white text-black font-medium py-2.5 rounded-lg text-sm hover:bg-neutral-200">
-            Schedule Across Selected Accounts
+          <button type="submit" className="btn-primary w-full py-2.5 text-xs">
+            Schedule drop
           </button>
         </form>
 
         <div className="studio-card p-5 lg:col-span-3 space-y-3">
-          <h2 className="font-medium text-sm">Scheduled & Published Queue ({schedules.length})</h2>
-          {schedules.map((s) => (
-            <div key={s.id} className="rounded-xl border border-white/10 bg-[#121212] p-4 flex flex-wrap items-center justify-between gap-3">
-              <div className="space-y-1">
-                <div className="flex items-center gap-2">
-                  <span className="text-[11px] uppercase px-2 py-0.5 rounded bg-white/10">{s.format}</span>
-                  <span className="font-medium text-sm">{s.title}</span>
+          <h2 className="font-medium text-sm text-[#fafafa]">Queue ({schedules.length})</h2>
+          {schedules.length === 0 ? (
+            <div className="rounded-lg border border-[#27272a] bg-[#09090b] p-8 text-center text-xs text-[#71717a]">
+              No scheduled drops yet.
+            </div>
+          ) : (
+            schedules.map((s) => (
+              <div key={s.id} className="rounded-lg border border-[#27272a] bg-[#18181b] p-4 flex flex-wrap items-center justify-between gap-3">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] capitalize px-2 py-0.5 rounded bg-[#111113] border border-[#27272a] text-[#a1a1aa]">
+                      {s.format}
+                    </span>
+                    <span className="font-medium text-sm text-[#fafafa]">{s.title}</span>
+                  </div>
+                  <div className="text-xs text-[#a1a1aa]">
+                    {new Date(s.scheduledAt).toLocaleString()} · {s.platforms.map((p) => PLATFORM_META[p].label).join(", ")}
+                  </div>
                 </div>
-                <div className="text-xs text-neutral-400">
-                  {new Date(s.scheduledAt).toLocaleString()} · {s.platforms.map((p) => PLATFORM_META[p].label).join(", ")}
-                </div>
-              </div>
 
-              <div className="flex items-center gap-2">
-                <span className={`text-xs uppercase px-2.5 py-1 rounded-full ${s.status === "published" ? "bg-emerald-500/20 text-emerald-400" : "bg-amber-500/20 text-amber-300"}`}>
-                  {s.status}
-                </span>
-                {s.status !== "published" && (
+                <div className="flex items-center gap-2">
+                  <span
+                    className={`text-xs capitalize px-2.5 py-1 rounded-full ${
+                      s.status === "published"
+                        ? "bg-[#22c55e]/15 text-[#22c55e]"
+                        : "bg-amber-500/15 text-amber-300"
+                    }`}
+                  >
+                    {s.status}
+                  </span>
+                  {s.status !== "published" && (
+                    <button
+                      onClick={async () => {
+                        await apiFetch(`/api/schedules/${s.id}/publish`, { method: "POST" });
+                        await refresh();
+                      }}
+                      className="p-2 rounded-md border border-[#27272a] bg-[#111113] hover:border-[#3f3f46] text-[#fafafa]"
+                      title="Publish now"
+                    >
+                      <Send className="w-3.5 h-3.5" />
+                    </button>
+                  )}
                   <button
                     onClick={async () => {
-                      await apiFetch(`/api/schedules/${s.id}/publish`, { method: "POST" });
+                      await apiFetch(`/api/schedules/${s.id}`, { method: "DELETE" });
                       await refresh();
                     }}
-                    className="p-2 rounded-lg border border-white/15 hover:bg-white/10"
-                    title="Publish Now"
+                    className="p-2 rounded-md border border-[#27272a] bg-[#111113] text-rose-400 hover:border-rose-500/40 hover:bg-rose-500/10"
+                    title="Delete"
                   >
-                    <Send className="w-3.5 h-3.5" />
+                    <Trash2 className="w-3.5 h-3.5" />
                   </button>
-                )}
-                <button
-                  onClick={async () => {
-                    await apiFetch(`/api/schedules/${s.id}`, { method: "DELETE" });
-                    await refresh();
-                  }}
-                  className="p-2 rounded-lg border border-white/15 text-rose-400 hover:bg-rose-500/10"
-                  title="Delete"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
+                </div>
               </div>
-            </div>
-          ))}
+            ))
+          )}
         </div>
       </div>
     </div>

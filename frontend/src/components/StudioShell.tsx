@@ -68,23 +68,23 @@ export function StudioShell({ children }: { children: React.ReactNode }) {
   };
 
   return (
-    <div className="min-h-screen bg-[#010102] text-[#f7f8f8] flex flex-col">
-      <header className="fixed top-0 inset-x-0 z-40 h-14 bg-[#010102]/95 backdrop-blur-md border-b border-[#23252a] px-4 flex items-center justify-between gap-3">
+    <div className="min-h-screen bg-[#09090b] text-[#fafafa] flex flex-col">
+      <header className="fixed top-0 inset-x-0 z-40 h-14 bg-[#09090b]/95 backdrop-blur-md border-b border-[#27272a] px-4 flex items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <button
             type="button"
             onClick={() => setSidebarExpanded((v) => !v)}
             aria-label="Toggle navigation menu"
             title="Toggle navigation menu"
-            className="p-2 rounded-md hover:bg-[#141516] text-[#8a8f98] hover:text-[#f7f8f8] transition-colors"
+            className="p-2 rounded-md hover:bg-[#18181b] text-[#a1a1aa] hover:text-[#fafafa] transition-colors"
           >
             <Menu className="w-4 h-4" />
           </button>
           <Link href="/dashboard" className="flex items-center gap-2.5 font-medium tracking-tight">
-            <span className="h-6 w-6 rounded-md bg-[#5e6ad2] flex items-center justify-center">
-              <Radio className="w-3.5 h-3.5 text-white" />
+            <span className="h-6 w-6 rounded-md bg-[#fafafa] flex items-center justify-center">
+              <Radio className="w-3.5 h-3.5 text-[#09090b]" />
             </span>
-            <span className="text-sm font-semibold text-[#f7f8f8]">OmniPulse</span>
+            <span className="text-sm font-semibold text-[#fafafa]">OmniPulse</span>
           </Link>
         </div>
 
@@ -100,7 +100,7 @@ export function StudioShell({ children }: { children: React.ReactNode }) {
           <Link
             href="/accounts"
             title={`${displayName} (${displaySub})`}
-            className="flex items-center gap-2 pl-1.5 pr-2.5 py-1 rounded-md bg-[#0f1011] border border-[#23252a] hover:bg-[#141516] hover:border-[#34343a] transition-colors"
+            className="flex items-center gap-2 pl-1.5 pr-2.5 py-1 rounded-md bg-[#111113] border border-[#27272a] hover:bg-[#18181b] hover:border-[#3f3f46] transition-colors"
           >
             {avatarUrl ? (
               <img
@@ -111,11 +111,11 @@ export function StudioShell({ children }: { children: React.ReactNode }) {
                 className="h-5 w-5 rounded-full object-cover"
               />
             ) : (
-              <span className="h-5 w-5 rounded-full bg-[#18191a] border border-[#34343a] text-[10px] font-medium flex items-center justify-center text-[#d0d6e0]">
+              <span className="h-5 w-5 rounded-full bg-[#18181b] border border-[#3f3f46] text-[10px] font-medium flex items-center justify-center text-[#fafafa]">
                 {initials}
               </span>
             )}
-            <span className="hidden sm:inline text-xs font-medium text-[#d0d6e0] max-w-[130px] truncate">
+            <span className="hidden sm:inline text-xs font-medium text-[#d4d4d8] max-w-[130px] truncate">
               {displayName}
             </span>
           </Link>
@@ -125,7 +125,7 @@ export function StudioShell({ children }: { children: React.ReactNode }) {
             onClick={handleLogout}
             title="Sign out"
             aria-label="Sign out"
-            className="p-2 rounded-md hover:bg-[#141516] text-[#8a8f98] hover:text-[#f7f8f8] transition-colors"
+            className="p-2 rounded-md hover:bg-[#18181b] text-[#a1a1aa] hover:text-[#fafafa] transition-colors"
           >
             <LogOut className="w-4 h-4" />
           </button>
@@ -134,7 +134,7 @@ export function StudioShell({ children }: { children: React.ReactNode }) {
 
       <div className="flex flex-1 pt-14">
         <aside
-          className={`fixed left-0 top-14 bottom-0 z-30 bg-[#0f1011] border-r border-[#23252a] flex flex-col transition-all duration-150 ${
+          className={`fixed left-0 top-14 bottom-0 z-30 bg-[#111113] border-r border-[#27272a] flex flex-col transition-all duration-150 ${
             sidebarExpanded ? "w-[64px] xl:w-52" : "w-[64px]"
           }`}
         >
@@ -150,13 +150,13 @@ export function StudioShell({ children }: { children: React.ReactNode }) {
                     title={item.label}
                     className={`flex items-center gap-2.5 px-2.5 py-2 rounded-md text-sm font-medium transition-colors ${
                       active
-                        ? "bg-[#18191a] text-[#f7f8f8] border border-[#23252a]"
-                        : "text-[#8a8f98] hover:text-[#f7f8f8] hover:bg-[#141516] border border-transparent"
+                        ? "bg-[#18181b] text-[#fafafa] border border-[#27272a]"
+                        : "text-[#a1a1aa] hover:text-[#fafafa] hover:bg-[#18181b]/60 border border-transparent"
                     }`}
                   >
                     <Icon
                       className={`w-4 h-4 shrink-0 ${
-                        active ? "text-[#5e6ad2]" : "text-[#8a8f98]"
+                        active ? "text-[#fafafa]" : "text-[#71717a]"
                       }`}
                     />
                     {sidebarExpanded && <span className="hidden xl:inline truncate">{item.label}</span>}
@@ -167,7 +167,7 @@ export function StudioShell({ children }: { children: React.ReactNode }) {
           </div>
 
           {sidebarExpanded && (
-            <div className="hidden xl:flex items-center gap-2.5 px-3 py-3 border-t border-[#23252a]">
+            <div className="hidden xl:flex items-center gap-2.5 px-3 py-3 border-t border-[#27272a]">
               {avatarUrl ? (
                 <img
                   src={avatarUrl}
@@ -177,13 +177,13 @@ export function StudioShell({ children }: { children: React.ReactNode }) {
                   className="h-7 w-7 rounded-full object-cover shrink-0"
                 />
               ) : (
-                <div className="h-7 w-7 rounded-full bg-[#18191a] border border-[#34343a] flex items-center justify-center font-medium text-[#d0d6e0] text-xs shrink-0">
+                <div className="h-7 w-7 rounded-full bg-[#18181b] border border-[#3f3f46] flex items-center justify-center font-medium text-[#fafafa] text-xs shrink-0">
                   {initials}
                 </div>
               )}
               <div className="min-w-0">
-                <div className="text-xs font-medium text-[#f7f8f8] truncate">{displayName}</div>
-                <div className="text-[11px] text-[#62666d] truncate">{displaySub}</div>
+                <div className="text-xs font-medium text-[#fafafa] truncate">{displayName}</div>
+                <div className="text-[11px] text-[#71717a] truncate">{displaySub}</div>
               </div>
             </div>
           )}

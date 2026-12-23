@@ -22,18 +22,21 @@ const MORE_PRESETS: { key: DateRangePreset; label: string }[] = [
 
 export function DateRangeControl({
   value,
+  subtitle,
   onChange,
   onOpenAdvanced,
 }: {
   value: DateRangePreset;
+  subtitle?: string;
   onChange: (next: DateRangePreset) => void;
-  onOpenAdvanced: () => void;
+  onOpenAdvanced?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const moreMatch = MORE_PRESETS.find((p) => p.key === value);
 
   return (
     <div className="flex flex-wrap items-center gap-1.5 relative">
+      {subtitle && <span className="text-xs text-[#71717a] mr-1 hidden sm:inline">{subtitle}</span>}
       {PRIMARY_PRESETS.map((p) => {
         const active = value === p.key;
         return (
@@ -44,10 +47,10 @@ export function DateRangeControl({
               onChange(p.key);
               setOpen(false);
             }}
-            className={`px-3.5 py-1.5 rounded-full text-xs font-medium transition ${
+            className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors border ${
               active
-                ? "bg-white text-black"
-                : "bg-[#1f1f1f] text-neutral-300 hover:bg-[#2f2f2f] border border-white/10"
+                ? "bg-[#fafafa] text-[#09090b] border-[#fafafa]"
+                : "bg-[#111113] text-[#a1a1aa] hover:text-[#fafafa] hover:bg-[#18181b] border-[#27272a]"
             }`}
           >
             {p.label}
@@ -60,10 +63,10 @@ export function DateRangeControl({
           type="button"
           onClick={() => setOpen((v) => !v)}
           aria-expanded={open}
-          className={`inline-flex items-center gap-1 px-3.5 py-1.5 rounded-full text-xs font-medium transition ${
+          className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-md text-xs font-medium transition-colors border ${
             moreMatch
-              ? "bg-white text-black"
-              : "bg-[#1f1f1f] text-neutral-300 hover:bg-[#2f2f2f] border border-white/10"
+              ? "bg-[#fafafa] text-[#09090b] border-[#fafafa]"
+              : "bg-[#111113] text-[#a1a1aa] hover:text-[#fafafa] hover:bg-[#18181b] border-[#27272a]"
           }`}
         >
           {moreMatch ? moreMatch.label : "More"}
@@ -71,7 +74,7 @@ export function DateRangeControl({
         </button>
 
         {open && (
-          <div className="absolute right-0 mt-2 w-48 rounded-2xl bg-[#1f1f1f] border border-white/15 shadow-2xl py-1.5 z-30">
+          <div className="absolute right-0 mt-2 w-48 rounded-lg bg-[#111113] border border-[#27272a] shadow-xl py-1 z-30">
             {MORE_PRESETS.map((p) => (
               <button
                 key={p.key}
@@ -80,25 +83,29 @@ export function DateRangeControl({
                   onChange(p.key);
                   setOpen(false);
                 }}
-                className={`w-full text-left px-3.5 py-2 text-xs hover:bg-[#2f2f2f] ${
-                  value === p.key ? "text-white font-semibold bg-white/5" : "text-neutral-300"
+                className={`w-full text-left px-3 py-1.5 text-xs hover:bg-[#18181b] ${
+                  value === p.key ? "text-[#fafafa] font-medium bg-[#18181b]" : "text-[#a1a1aa]"
                 }`}
               >
                 {p.label}
               </button>
             ))}
-            <div className="my-1 border-t border-white/10" />
-            <button
-              type="button"
-              onClick={() => {
-                setOpen(false);
-                onOpenAdvanced();
-              }}
-              className="w-full text-left px-3.5 py-2 text-xs text-[#b8b6ff] hover:bg-[#2f2f2f] inline-flex items-center gap-2"
-            >
-              <SlidersHorizontal className="w-3.5 h-3.5" />
-              Advanced mode
-            </button>
+            {onOpenAdvanced && (
+              <>
+                <div className="my-1 border-t border-[#27272a]" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpen(false);
+                    onOpenAdvanced();
+                  }}
+                  className="w-full text-left px-3 py-1.5 text-xs text-[#fafafa] hover:bg-[#18181b] inline-flex items-center gap-2"
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5 text-[#a1a1aa]" />
+                  Advanced mode
+                </button>
+              </>
+            )}
           </div>
         )}
       </div>
