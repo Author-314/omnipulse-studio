@@ -177,6 +177,279 @@ function readTokenCookie(req: NextRequest): OAuthTokens | null {
   return verifyToken<OAuthTokens>(raw, getSecret());
 }
 
+interface MetaTokenPayload {
+  accessToken: string;
+  expiresAt?: number;
+  scope?: string;
+}
+
+function readMetaTokenCookie(req: NextRequest): MetaTokenPayload | null {
+  const raw = req.cookies.get(META_TOKEN_COOKIE)?.value;
+  const parsed = verifyToken<MetaTokenPayload>(raw, getSecret());
+  if (!parsed?.accessToken) return null;
+  if (parsed.expiresAt && parsed.expiresAt < Date.now()) return null;
+  return parsed;
+}
+
+interface IgMediaParsed {
+  id: string;
+  title: string;
+  format: "short" | "video" | "post";
+  durationLabel: string;
+  publishedAt: string;
+  timestampMs: number;
+  views: number;
+  engagedViews: number;
+  watchHours: number;
+  subscribersDelta: number;
+  avgViewPct: number;
+  likes: number;
+  comments: number;
+  shares: number;
+  saved: number;
+  reach: number;
+  permalink?: string;
+  platform: "instagram";
+  thumbnailUrl?: string;
+  thumbGradient: [string, string];
+  live48hBars: number[];
+  live60mBars: number[];
+  live48hViews: number;
+  live60mViews: number;
+}
+
+async function fetchInstagramAccountMetrics(
+  igId: string,
+  accessToken: string,
+  limit = 50
+): Promise<{
+  totalViews: number;
+  viewsLast48h: number;
+  engagementRatePct: number;
+  mediaCount: number;
+  media: IgMediaParsed[];
+  error?: string;
+}> {
+  const parseInsightMap = (insData?: Array<{ name?: string; values?: Array<{ value?: number }> }>) => {
+    const out: Record<string, number> = {};
+    for (const row of insData || []) {
+      if (!row?.name) continue;
+      const val = Number(row.values?.[0]?.value ?? 0);
+      if (Number.isFinite(val)) out[row.name] = val;
+    }
+    return out;
+  };
+
+  type RawIgMedia = {
+    id: string;
+    caption?: string;
+    media_type?: string;
+    media_product_type?: string;
+    thumbnail_url?: string;
+    media_url?: string;
+    permalink?: string;
+    timestamp?: string;
+    like_count?: number;
+    comments_count?: number;
+    insights?: { data?: Array<{ name?: string; values?: Array<{ value?: number }> }> };
+  };
+
+  const baseFields = "id,caption,media_type,media_product_type,thumbnail_url,media_url,permalink,timestamp,like_count,comments_count";
+  let items: RawIgMedia[] = [];
+  let errMsg: string | undefined;
+
+  // Try nested media insights first (single fast round-trip)
+  const nestedFields = `${baseFields},insights.metric(views,reach,saved,shares)`;
+  let mRes = await fetchWithTimeout(
+    `https://graph.facebook.com/v21.0/${encodeURIComponent(igId)}/media?fields=${encodeURIComponent(nestedFields)}&limit=${limit}&access_token=${encodeURIComponent(accessToken)}`,
+    undefined,
+    9000
+  );
+
+  if (!mRes.ok) {
+    // Fallback without nested insights if a media type rejects one of the nested metrics
+    mRes = await fetchWithTimeout(
+      `https://graph.facebook.com/v21.0/${encodeURIComponent(igId)}/media?fields=${encodeURIComponent(baseFields)}&limit=${limit}&access_token=${encodeURIComponent(accessToken)}`,
+      undefined,
+      9000
+    );
+    if (mRes.ok) {
+      const mJson = (await mRes.json().catch(() => ({ data: [] }))) as { data?: RawIgMedia[] };
+      items = mJson.data || [];
+      // Fetch per-media views/reach/saved/shares in parallel for up to 25 most recent items
+      await Promise.all(
+        items.slice(0, 25).map(async (item) => {
+          try {
+            let iRes = await fetchWithTimeout(
+              `https://graph.facebook.com/v21.0/${encodeURIComponent(item.id)}/insights?metric=views,reach,saved,shares&access_token=${encodeURIComponent(accessToken)}`,
+              undefined,
+              6000
+            );
+            if (!iRes.ok) {
+              iRes = await fetchWithTimeout(
+                `https://graph.facebook.com/v21.0/${encodeURIComponent(item.id)}/insights?metric=views,reach&access_token=${encodeURIComponent(accessToken)}`,
+                undefined,
+                6000
+              );
+            }
+            if (iRes.ok) {
+              const iJson = (await iRes.json().catch(() => ({ data: [] }))) as {
+                data?: Array<{ name?: string; values?: Array<{ value?: number }> }>;
+              };
+              item.insights = { data: iJson.data || [] };
+            }
+          } catch {
+            // ignore individual media insight failure
+          }
+        })
+      );
+    } else {
+      const eBody = (await mRes.json().catch(() => ({}))) as { error?: { message?: string } };
+      errMsg = eBody?.error?.message || `HTTP ${mRes.status}`;
+    }
+  } else {
+    const mJson = (await mRes.json().catch(() => ({ data: [] }))) as { data?: RawIgMedia[] };
+    items = mJson.data || [];
+  }
+
+  // Account-level views over last 28d (Meta v21+ unified views metric)
+  let accountViews28d = 0;
+  try {
+    const until = Math.floor(Date.now() / 1000);
+    const since = until - 28 * 86400;
+    const accInsRes = await fetchWithTimeout(
+      `https://graph.facebook.com/v21.0/${encodeURIComponent(igId)}/insights?metric=views&period=day&metric_type=total_value&since=${since}&until=${until}&access_token=${encodeURIComponent(accessToken)}`,
+      undefined,
+      6000
+    );
+    if (accInsRes.ok) {
+      const accInsJson = (await accInsRes.json().catch(() => ({ data: [] }))) as {
+        data?: Array<{ name?: string; total_value?: { value?: number } }>;
+      };
+      const vRow = (accInsJson.data || []).find((d) => d.name === "views");
+      accountViews28d = Number(vRow?.total_value?.value ?? 0);
+    }
+  } catch {
+    // ignore
+  }
+
+  const nowMs = Date.now();
+  const parsed: IgMediaParsed[] = items.map((m, idx) => {
+    const ins = parseInsightMap(m.insights?.data);
+    const views = Number(ins.views ?? ins.plays ?? ins.impressions ?? 0);
+    const reach = Number(ins.reach ?? 0);
+    const saved = Number(ins.saved ?? 0);
+    const shares = Number(ins.shares ?? 0);
+    const likes = Number(m.like_count ?? 0);
+    const comments = Number(m.comments_count ?? 0);
+    const isReel = m.media_product_type === "REELS" || m.media_type === "VIDEO";
+    const tsMs = m.timestamp ? new Date(m.timestamp).getTime() : 0;
+    const cleanCaption = (m.caption || "").replace(/\s+/g, " ").trim();
+    const title = cleanCaption ? cleanCaption.slice(0, 90) : `${isReel ? "Instagram Reel" : "Instagram Post"} ${idx + 1}`;
+    return {
+      id: m.id,
+      title,
+      format: isReel ? "short" : "post",
+      durationLabel: isReel ? "Reel" : m.media_type === "CAROUSEL_ALBUM" ? "Carousel" : "Post",
+      publishedAt: m.timestamp
+        ? new Date(m.timestamp).toLocaleDateString("en-US", {
+            month: "short",
+            day: "numeric",
+            year: "numeric",
+          })
+        : "—",
+      timestampMs: tsMs,
+      views,
+      engagedViews: reach || views,
+      watchHours: 0,
+      subscribersDelta: 0,
+      avgViewPct: views > 0 ? Number((((likes + comments + shares + saved) / views) * 100).toFixed(1)) : 0,
+      likes,
+      comments,
+      shares,
+      saved,
+      reach,
+      permalink: m.permalink,
+      platform: "instagram",
+      thumbnailUrl: m.thumbnail_url || m.media_url,
+      thumbGradient: [PALETTE[idx % PALETTE.length], "#0f172a"],
+      live48hBars: Array(16).fill(0),
+      live60mBars: Array(12).fill(0),
+      live48hViews: views,
+      live60mViews: 0,
+    };
+  });
+
+  const mediaViewsSum = parsed.reduce((s, m) => s + m.views, 0);
+  const totalViews = Math.max(mediaViewsSum, accountViews28d);
+  const viewsLast48h = parsed
+    .filter((m) => m.timestampMs > 0 && nowMs - m.timestampMs <= 48 * 3600 * 1000)
+    .reduce((s, m) => s + m.views, 0);
+  const totalInteractions = parsed.reduce((s, m) => s + m.likes + m.comments + m.shares + m.saved, 0);
+  const engagementRatePct =
+    totalViews > 0 ? Number(((totalInteractions / totalViews) * 100).toFixed(2)) : 0;
+
+  return {
+    totalViews,
+    viewsLast48h,
+    engagementRatePct,
+    mediaCount: parsed.length,
+    media: parsed,
+    error: errMsg,
+  };
+}
+
+async function refreshMetaAccounts(req: NextRequest, accounts: ConnectedAccount[]): Promise<ConnectedAccount[]> {
+  const metaTok = readMetaTokenCookie(req);
+  if (!metaTok?.accessToken) return accounts;
+  const igAccounts = accounts.filter((a) => a.platform === "instagram" && a.externalId);
+  if (igAccounts.length === 0) return accounts;
+
+  const updatedMap = new Map<string, Partial<ConnectedAccount>>();
+  await Promise.all(
+    igAccounts.slice(0, 4).map(async (acc) => {
+      try {
+        const [profRes, metrics] = await Promise.all([
+          fetchWithTimeout(
+            `https://graph.facebook.com/v21.0/${encodeURIComponent(acc.externalId)}?fields=id,username,name,profile_picture_url,followers_count,media_count&access_token=${encodeURIComponent(metaTok.accessToken)}`,
+            undefined,
+            6000
+          ),
+          fetchInstagramAccountMetrics(acc.externalId, metaTok.accessToken, 50),
+        ]);
+        const patch: Partial<ConnectedAccount> = {
+          totalViews: metrics.totalViews,
+          viewsLast48h: metrics.viewsLast48h,
+          engagementRatePct: metrics.engagementRatePct,
+          lastSyncedAt: new Date().toISOString(),
+        };
+        if (profRes.ok) {
+          const prof = (await profRes.json().catch(() => null)) as {
+            username?: string;
+            name?: string;
+            profile_picture_url?: string;
+            followers_count?: number;
+            media_count?: number;
+          } | null;
+          if (prof) {
+            if (typeof prof.followers_count === "number") patch.followers = prof.followers_count;
+            if (typeof prof.media_count === "number") patch.videoCount = prof.media_count;
+            if (prof.username) patch.handle = `@${prof.username}`;
+            if (prof.name) patch.displayName = prof.name;
+            if (prof.profile_picture_url) patch.avatarUrl = prof.profile_picture_url;
+          }
+        }
+        updatedMap.set(acc.id, patch);
+      } catch {
+        // leave existing account untouched on transient error
+      }
+    })
+  );
+
+  if (updatedMap.size === 0) return accounts;
+  return accounts.map((a) => (updatedMap.has(a.id) ? { ...a, ...updatedMap.get(a.id) } : a));
+}
+
 function defaultPermissionsFor(platform: Platform): string[] {
   if (platform === "youtube") return ["upload", "edit", "delete", "analytics"];
   if (platform === "instagram") return ["instagram_business_basic", "instagram_business_manage_insights", "instagram_business_content_publish"];
@@ -1216,6 +1489,7 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
                 if (det?.id) ig = { ...ig, ...det };
               }
             }
+            const igMetrics = await fetchInstagramAccountMetrics(ig.id, accessToken, 50);
             const igAcc: ConnectedAccount = {
               id: `acc_ig_${ig.id.slice(0, 10)}`,
               platform: "instagram",
@@ -1225,11 +1499,11 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
               avatarUrl: ig.profile_picture_url,
               status: "live",
               followers: Number(ig.followers_count ?? 0),
-              totalViews: 0,
-              videoCount: Number(ig.media_count ?? 0),
-              viewsLast48h: 0,
+              totalViews: igMetrics.totalViews,
+              videoCount: Number(ig.media_count ?? igMetrics.mediaCount ?? 0),
+              viewsLast48h: igMetrics.viewsLast48h,
               liveViewsPerMin: 0,
-              engagementRatePct: 0,
+              engagementRatePct: igMetrics.engagementRatePct,
               permissions: ["instagram_basic", "instagram_manage_insights", "instagram_content_publish"],
               lastSyncedAt: nowIso,
             };
@@ -1351,6 +1625,7 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
 
         const ig = page.instagram_business_account;
         if (savedState.platform === "instagram" && ig?.id) {
+          const igMetrics = await fetchInstagramAccountMetrics(ig.id, accessToken, 50);
           const igAcc: ConnectedAccount = {
             id: `acc_ig_${ig.id.slice(0, 10)}`,
             platform: "instagram",
@@ -1360,11 +1635,11 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
             avatarUrl: ig.profile_picture_url,
             status: "live",
             followers: Number(ig.followers_count ?? 0),
-            totalViews: 0,
-            videoCount: Number(ig.media_count ?? 0),
-            viewsLast48h: 0,
+            totalViews: igMetrics.totalViews,
+            videoCount: Number(ig.media_count ?? igMetrics.mediaCount ?? 0),
+            viewsLast48h: igMetrics.viewsLast48h,
             liveViewsPerMin: 0,
-            engagementRatePct: 0,
+            engagementRatePct: igMetrics.engagementRatePct,
             permissions: ["instagram_basic", "instagram_manage_insights", "instagram_content_publish"],
             lastSyncedAt: nowIso,
           };
@@ -1711,7 +1986,7 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
       (async () => {
         if (!uploadsId) return [];
         const plRes = await fetchWithTimeout(
-          `https://www.googleapis.com/youtube/v3/playlistItems?part=contentDetails&maxResults=25&playlistId=${encodeURIComponent(uploadsId)}`,
+          `https://www.googleapis.com/youtube/v3/playlistItems?part=contentDetails&maxResults=50&playlistId=${encodeURIComponent(uploadsId)}`,
           { headers: { Authorization: `Bearer ${token}` } },
           7000
         );
@@ -1741,7 +2016,7 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
                 default?: { url?: string };
               };
             };
-            statistics?: { viewCount?: string; likeCount?: string };
+            statistics?: { viewCount?: string; likeCount?: string; commentCount?: string };
             contentDetails?: { duration?: string };
           }>;
         };
@@ -1749,6 +2024,7 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
           const dur = parseIsoDuration(v.contentDetails?.duration);
           const views = Number(v.statistics?.viewCount || 0);
           const likes = Number(v.statistics?.likeCount || 0);
+          const comments = Number(v.statistics?.commentCount || 0);
           const isShort = dur.seconds > 0 && dur.seconds <= 62;
           const thumbnailUrl =
             v.snippet?.thumbnails?.medium?.url ||
@@ -1773,6 +2049,9 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
             subscribersDelta: 0,
             avgViewPct: 0,
             likes,
+            comments,
+            permalink: `https://www.youtube.com/watch?v=${v.id}`,
+            platform: "youtube" as const,
             thumbnailUrl,
             thumbGradient: [PALETTE[i % PALETTE.length], "#0f172a"] as [string, string],
             live48hBars: Array(16).fill(0),
@@ -1817,7 +2096,7 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
         dimensions: "video",
         metrics: "views,estimatedMinutesWatched,subscribersGained,averageViewPercentage",
         sort: "-views",
-        maxResults: "25",
+        maxResults: "50",
       }),
       queryYouTubeAnalytics(token, {
         startDate: isoDateDaysAgo(14),
@@ -1949,6 +2228,284 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
       setHttpCookie(res, TOKEN_COOKIE, signToken(refreshed, getSecret()), SESSION_TTL_SEC, req);
     }
     return res;
+  }
+
+  // Single YouTube Video Insights (real per-video daily trend + traffic sources)
+  if (method === "GET" && route === "/youtube/video-insights") {
+    const videoId = req.nextUrl.searchParams.get("videoId") || "";
+    if (!session || !videoId) {
+      return NextResponse.json({ ok: false, error: "Missing session or videoId" }, { status: 400 });
+    }
+    const { token, refreshed } = await getValidAccessToken(req);
+    if (!token) {
+      return NextResponse.json({ ok: false, error: "YouTube token unavailable" }, { status: 401 });
+    }
+    const range = req.nextUrl.searchParams.get("range") || "28d";
+    const { startDate, endDate } = getDateRangeBounds(range);
+    const [dailyRep, trafficRep] = await Promise.all([
+      queryYouTubeAnalytics(token, {
+        startDate,
+        endDate,
+        dimensions: "day",
+        metrics: "views,estimatedMinutesWatched,subscribersGained,averageViewPercentage,likes",
+        filters: `video==${videoId}`,
+        sort: "day",
+      }),
+      queryYouTubeAnalytics(token, {
+        startDate,
+        endDate,
+        dimensions: "insightTrafficSourceType",
+        metrics: "views",
+        filters: `video==${videoId}`,
+        sort: "-views",
+      }),
+    ]);
+    const dailySeries = dailyRep.rows.map((r) => {
+      const dateStr = String(r[0]);
+      const d = new Date(`${dateStr}T00:00:00Z`);
+      return {
+        date: dateStr,
+        label: d.toLocaleDateString("en-US", { month: "short", day: "numeric" }),
+        value: Number(r[1] || 0),
+        watchHours: Number((Number(r[2] || 0) / 60).toFixed(2)),
+        subsNet: Number(r[3] || 0),
+        avgViewPct: Number(Number(r[4] || 0).toFixed(1)),
+        likes: Number(r[5] || 0),
+      };
+    });
+    const tSum = trafficRep.rows.reduce((acc, r) => acc + Number(r[1] || 0), 0);
+    const trafficSources =
+      tSum > 0
+        ? trafficRep.rows.slice(0, 6).map((r, i) => {
+            const key = String(r[0]);
+            const value = Number(r[1] || 0);
+            return {
+              key,
+              label: TRAFFIC_LABELS[key] || key,
+              value,
+              pct: Number(((value / tSum) * 100).toFixed(1)),
+              color: PALETTE[i % PALETTE.length],
+            };
+          })
+        : [];
+    const res = NextResponse.json(
+      { ok: true, videoId, dailySeries, trafficSources, error: dailyRep.error },
+      { headers: { "Cache-Control": "no-store" } }
+    );
+    if (refreshed) {
+      setHttpCookie(res, TOKEN_COOKIE, signToken(refreshed, getSecret()), SESSION_TTL_SEC, req);
+    }
+    return res;
+  }
+
+  // Real Instagram & Facebook Insights (Meta Graph API v21.0)
+  if (method === "GET" && route === "/meta/insights") {
+    if (!session) {
+      return NextResponse.json({
+        connected: false,
+        notice: "Sign in and connect an Instagram or Facebook account on the Accounts page.",
+      });
+    }
+    const metaTok = readMetaTokenCookie(req);
+    if (!metaTok?.accessToken) {
+      return NextResponse.json({
+        connected: false,
+        notice: "Reconnect your Instagram or Facebook account on the Accounts page to refresh Meta insights.",
+      });
+    }
+    const accountId = req.nextUrl.searchParams.get("accountId") || "";
+    const range = req.nextUrl.searchParams.get("range") || "28d";
+    const { startDate, endDate } = getDateRangeBounds(range);
+    const targetAcc =
+      accounts.find((a) => a.id === accountId && (a.platform === "instagram" || a.platform === "facebook")) ||
+      accounts.find((a) => a.platform === "instagram" || a.platform === "facebook");
+    if (!targetAcc) {
+      return NextResponse.json({
+        connected: false,
+        notice: "No connected Instagram or Facebook account found. Add one on the Accounts page.",
+      });
+    }
+
+    if (targetAcc.platform === "instagram") {
+      const [profRes, metrics] = await Promise.all([
+        fetchWithTimeout(
+          `https://graph.facebook.com/v21.0/${encodeURIComponent(targetAcc.externalId)}?fields=id,username,name,profile_picture_url,followers_count,media_count&access_token=${encodeURIComponent(metaTok.accessToken)}`,
+          undefined,
+          7000
+        ),
+        fetchInstagramAccountMetrics(targetAcc.externalId, metaTok.accessToken, 50),
+      ]);
+      const prof = profRes.ok
+        ? ((await profRes.json().catch(() => null)) as {
+            username?: string;
+            name?: string;
+            profile_picture_url?: string;
+            followers_count?: number;
+            media_count?: number;
+          } | null)
+        : null;
+
+      // Build daily series by publish date across media (real views per day)
+      const dayBuckets = new Map<string, { views: number; likes: number; count: number }>();
+      for (const m of metrics.media) {
+        if (!m.timestampMs) continue;
+        const iso = new Date(m.timestampMs).toISOString().slice(0, 10);
+        if (iso < startDate || iso > endDate) continue;
+        const cur = dayBuckets.get(iso) || { views: 0, likes: 0, count: 0 };
+        cur.views += m.views;
+        cur.likes += m.likes;
+        cur.count += 1;
+        dayBuckets.set(iso, cur);
+      }
+      const dailySeries = Array.from(dayBuckets.entries())
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([dateStr, agg]) => {
+          const d = new Date(`${dateStr}T00:00:00Z`);
+          return {
+            date: dateStr,
+            label: d.toLocaleDateString("en-US", { month: "short", day: "numeric" }),
+            value: agg.views,
+            watchHours: 0,
+            subsNet: 0,
+            likes: agg.likes,
+          };
+        });
+
+      const realtime48hBars = dailySeries.slice(-14).map((p, index) => ({
+        index,
+        rangeLabel: p.label,
+        views: p.value,
+      }));
+
+      // Format breakdown as traffic/content distribution
+      const reelsViews = metrics.media.filter((m) => m.format === "short").reduce((s, m) => s + m.views, 0);
+      const postsViews = metrics.media.filter((m) => m.format !== "short").reduce((s, m) => s + m.views, 0);
+      const fmtSum = reelsViews + postsViews;
+      const trafficSources =
+        fmtSum > 0
+          ? [
+              ...(reelsViews > 0
+                ? [{ key: "REELS", label: "Instagram Reels", value: reelsViews, pct: Number(((reelsViews / fmtSum) * 100).toFixed(1)), color: PALETTE[0] }]
+                : []),
+              ...(postsViews > 0
+                ? [{ key: "POSTS", label: "Feed Posts & Carousels", value: postsViews, pct: Number(((postsViews / fmtSum) * 100).toFixed(1)), color: PALETTE[1] }]
+                : []),
+            ]
+          : [];
+
+      return NextResponse.json(
+        {
+          connected: true,
+          platform: "instagram",
+          notice: metrics.error ? `Instagram Graph API note: ${metrics.error}` : undefined,
+          channel: {
+            name: prof?.name || prof?.username || targetAcc.displayName,
+            handle: prof?.username ? `@${prof.username}` : targetAcc.handle,
+            avatarUrl: prof?.profile_picture_url || targetAcc.avatarUrl,
+            totalSubscribers: Number(prof?.followers_count ?? targetAcc.followers ?? 0),
+            totalViews: metrics.totalViews,
+            videoCount: Number(prof?.media_count ?? metrics.mediaCount ?? 0),
+          },
+          totals: {
+            views: metrics.totalViews,
+            watchTimeHours: 0,
+            subscribersDelta: 0,
+            realtime48hTotal: metrics.viewsLast48h,
+          },
+          dailySeries,
+          realtime48hBars,
+          videos: metrics.media,
+          trafficSources,
+          geographies: [],
+          deviceTypes: [],
+        },
+        { headers: { "Cache-Control": "no-store" } }
+      );
+    }
+
+    // Facebook Page Insights
+    const vidRes = await fetchWithTimeout(
+      `https://graph.facebook.com/v21.0/${encodeURIComponent(targetAcc.externalId)}/videos?fields=id,title,description,length,created_time,permalink_url,views,picture,likes.summary(true),comments.summary(true)&limit=50&access_token=${encodeURIComponent(metaTok.accessToken)}`,
+      undefined,
+      8000
+    );
+    const vidJson = vidRes.ok
+      ? ((await vidRes.json().catch(() => ({ data: [] }))) as {
+          data?: Array<{
+            id: string;
+            title?: string;
+            description?: string;
+            length?: number;
+            created_time?: string;
+            permalink_url?: string;
+            views?: number;
+            picture?: string;
+            likes?: { summary?: { total_count?: number } };
+            comments?: { summary?: { total_count?: number } };
+          }>;
+        })
+      : { data: [] };
+    const fbVideos = (vidJson.data || []).map((v, i) => {
+      const secs = Math.round(Number(v.length || 0));
+      const m = Math.floor(secs / 60);
+      const s = secs % 60;
+      const views = Number(v.views || 0);
+      const likes = Number(v.likes?.summary?.total_count || 0);
+      const comments = Number(v.comments?.summary?.total_count || 0);
+      return {
+        id: v.id,
+        title: v.title || (v.description || "").slice(0, 80) || `Facebook Video ${i + 1}`,
+        format: (secs > 0 && secs <= 62 ? "short" : "video") as "short" | "video",
+        durationLabel: secs > 0 ? `${m}:${String(s).padStart(2, "0")}` : "Video",
+        publishedAt: v.created_time
+          ? new Date(v.created_time).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })
+          : "—",
+        views,
+        engagedViews: views,
+        watchHours: 0,
+        subscribersDelta: 0,
+        avgViewPct: 0,
+        likes,
+        comments,
+        permalink: v.permalink_url ? `https://www.facebook.com${v.permalink_url}` : undefined,
+        platform: "facebook" as const,
+        thumbnailUrl: v.picture,
+        thumbGradient: [PALETTE[i % PALETTE.length], "#0f172a"] as [string, string],
+        live48hBars: Array(16).fill(0),
+        live60mBars: Array(12).fill(0),
+        live48hViews: views,
+        live60mViews: 0,
+      };
+    });
+    const fbTotalViews = fbVideos.reduce((s, v) => s + v.views, 0);
+    return NextResponse.json(
+      {
+        connected: true,
+        platform: "facebook",
+        notice: !vidRes.ok ? "Facebook Page video insights require Page access token permissions." : undefined,
+        channel: {
+          name: targetAcc.displayName,
+          handle: targetAcc.handle,
+          avatarUrl: targetAcc.avatarUrl,
+          totalSubscribers: targetAcc.followers,
+          totalViews: fbTotalViews,
+          videoCount: fbVideos.length,
+        },
+        totals: {
+          views: fbTotalViews,
+          watchTimeHours: 0,
+          subscribersDelta: 0,
+          realtime48hTotal: 0,
+        },
+        dailySeries: [],
+        realtime48hBars: [],
+        videos: fbVideos,
+        trafficSources: [],
+        geographies: [],
+        deviceTypes: [],
+      },
+      { headers: { "Cache-Control": "no-store" } }
+    );
   }
 
   if (method === "GET" && route === "/cron/snapshot") {
@@ -2107,6 +2664,9 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
       }
     }
 
+    if (session) {
+      accounts = await refreshMetaAccounts(req, accounts);
+    }
     const ytAccounts = accounts.filter((a) => a.platform === "youtube");
     if (session && ytAccounts.length > 0) {
       const tokCookie = readTokenCookie(req);
@@ -2160,6 +2720,7 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
         accounts = yt.accounts;
         youtubeSyncError = yt.error;
       }
+      accounts = await refreshMetaAccounts(req, accounts);
     }
     const res = NextResponse.json(
       { accounts, youtubeSyncError },
