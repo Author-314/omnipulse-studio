@@ -13,6 +13,8 @@
    Do instead: Poll `https://omnipulse-studio-app.vercel.app/api/health`, `/accounts`, and the built JS chunk for a new string marker before confirming a deploy is live.
 3. **[2026-12-23] Silent OAuth error wipe on `/accounts`**
    Do instead: Keep `oauthError` in its own React state separate from `load()`'s `error` state so `load()` calling `setError("")` never clears `?error=...` banners after redirect.
+4. **[2026-12-23] 4KB browser cookie limit silently drops `omnipulse_accounts` when importing multiple Facebook Pages**
+   Do instead: In `writeAccountsCookie`, replace long signed Meta `scontent` avatar URLs with `https://graph.facebook.com/v21.0/{id}/picture?type=normal`, re-hydrate `permissions` in `readAccountsCookie`, and enforce a strict `<3800`-byte cap before `Set-Cookie`.
 
 ## Domain Behavior Guardrails
 1. **[2026-12-23] Meta `/me/accounts` returns `[]` even when user ticks Facebook Pages**
