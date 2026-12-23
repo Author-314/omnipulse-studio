@@ -81,8 +81,8 @@ export function ContentTab({ data, range, onRangeChange, onOpenAdvanced, onSelec
             <h2 className="text-lg font-semibold">Key metrics</h2>
             <DateRangeControl
               value={range}
-              subtitle={data.rangeDatesSubtitle}
               onChange={onRangeChange}
+              onOpenAdvanced={() => onOpenAdvanced("top_content_28d")}
             />
           </div>
 
@@ -208,8 +208,8 @@ export function ContentTab({ data, range, onRangeChange, onOpenAdvanced, onSelec
             <h2 className="text-lg font-semibold">Shorts performance</h2>
             <DateRangeControl
               value={range}
-              subtitle={data.rangeDatesSubtitle}
               onChange={onRangeChange}
+              onOpenAdvanced={() => onOpenAdvanced("top_content_28d")}
             />
           </div>
 
@@ -220,7 +220,9 @@ export function ContentTab({ data, range, onRangeChange, onOpenAdvanced, onSelec
                 <ProcessingClockHint days={2} />
               </div>
               <div className="text-2xl font-bold font-mono-num mt-1">{fmtCompact(c.shorts.views.value)}</div>
-              <DeltaBadge delta={c.shorts.views.delta} className="mt-1.5" />
+              <div className="mt-1.5">
+                <DeltaBadge metric={c.shorts.views} />
+              </div>
             </div>
 
             <div className="studio-card p-5">
