@@ -61,8 +61,10 @@ interface ScheduledPost {
 const SESSION_COOKIE = "omnipulse_session";
 const STATE_COOKIE = "omnipulse_oauth_state";
 const META_STATE_COOKIE = "omnipulse_meta_state";
+const IG_STATE_COOKIE = "omnipulse_ig_state";
 const TOKEN_COOKIE = "omnipulse_yt_token";
 const META_TOKEN_COOKIE = "omnipulse_meta_token";
+const IG_TOKEN_COOKIE = "omnipulse_ig_token";
 const ACCOUNTS_COOKIE = "omnipulse_accounts";
 const SCHEDULES_COOKIE = "omnipulse_schedules";
 const SESSION_TTL_SEC = 60 * 60 * 24 * 7;
@@ -91,6 +93,12 @@ const META_FB_SCOPES = [
   "pages_read_engagement",
   "pages_manage_posts",
   "read_insights",
+].join(",");
+
+const IG_DIRECT_SCOPES = [
+  "instagram_business_basic",
+  "instagram_business_manage_insights",
+  "instagram_business_content_publish",
 ].join(",");
 
 const fallbackSecret = crypto.randomBytes(32).toString("hex");
@@ -141,6 +149,14 @@ function getMetaRedirectUri(req: NextRequest): string {
 
 function isMetaConfigured(): boolean {
   return Boolean(process.env.META_APP_ID && process.env.META_APP_SECRET);
+}
+
+function getInstagramRedirectUri(req: NextRequest): string {
+  return process.env.INSTAGRAM_REDIRECT_URI || `${getOrigin(req)}/api/auth/instagram/callback`;
+}
+
+function isInstagramConfigured(): boolean {
+  return Boolean(process.env.INSTAGRAM_APP_ID && process.env.INSTAGRAM_APP_SECRET);
 }
 
 function readSession(req: NextRequest): SessionUser | null {
@@ -852,6 +868,7 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
       syncIntervalSec: INTERVAL_SEC,
       googleConfigured: isGoogleConfigured(),
       metaConfigured: isMetaConfigured(),
+      instagramConfigured: isInstagramConfigured(),
     });
   }
 
@@ -863,6 +880,7 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
         user,
         googleConfigured: isGoogleConfigured(),
         metaConfigured: isMetaConfigured(),
+        instagramConfigured: isInstagramConfigured(),
         redirectUri: getRedirectUri(req),
       },
       { headers: { "Cache-Control": "no-store" } }
@@ -1013,6 +1031,7 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
       redirect_uri: getMetaRedirectUri(req),
       response_type: "code",
       scope: targetPlatform === "facebook" ? META_FB_SCOPES : META_IG_SCOPES,
+      auth_type: "rerequest",
       state: nonce,
     });
     const res = NextResponse.redirect(
@@ -1104,7 +1123,7 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
           ? "id,name,followers_count,fan_count,picture{url}"
           : "id,name,instagram_business_account{id,username,name,profile_picture_url,followers_count,media_count}";
       const pagesRes = await fetchWithTimeout(
-        `https://graph.facebook.com/v21.0/me/accounts?fields=${encodeURIComponent(pageFields)}&access_token=${encodeURIComponent(accessToken)}`
+        `https://graph.facebook.com/v21.0/me/accounts?fields=${encodeURIComponent(pageFields)}&limit=50&access_token=${encodeURIComponent(accessToken)}`
       );
       if (!pagesRes.ok) {
         const errBody = (await pagesRes.json().catch(() => ({}))) as { error?: { message?: string } };
@@ -1113,24 +1132,67 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
           `${origin}/accounts?error=${encodeURIComponent(`Meta Pages API error: ${detail}`)}`
         );
       }
-      const pagesData = (await pagesRes.json().catch(() => ({ data: [] }))) as {
-        data?: Array<{
+      type MetaPageItem = {
+        id: string;
+        name?: string;
+        username?: string;
+        fan_count?: number;
+        followers_count?: number;
+        picture?: { data?: { url?: string } };
+        instagram_business_account?: {
           id: string;
-          name?: string;
           username?: string;
-          fan_count?: number;
+          name?: string;
+          profile_picture_url?: string;
           followers_count?: number;
-          picture?: { data?: { url?: string } };
-          instagram_business_account?: {
-            id: string;
-            username?: string;
-            name?: string;
-            profile_picture_url?: string;
-            followers_count?: number;
-            media_count?: number;
-          };
-        }>;
+          media_count?: number;
+        };
       };
+      const pagesData = (await pagesRes.json().catch(() => ({ data: [] }))) as {
+        data?: MetaPageItem[];
+      };
+      const pagesList: MetaPageItem[] = [...(pagesData.data || [])];
+      let granularTargetIds: string[] = [];
+      let directPageErr = "";
+
+      // Fallback for Facebook Login for Business / granular_scopes where /me/accounts returns []
+      if (pagesList.length === 0) {
+        const appToken = `${process.env.META_APP_ID || ""}|${process.env.META_APP_SECRET || ""}`;
+        const dbgRes = await fetchWithTimeout(
+          `https://graph.facebook.com/v21.0/debug_token?input_token=${encodeURIComponent(accessToken)}&access_token=${encodeURIComponent(appToken)}`
+        );
+        if (dbgRes.ok) {
+          const dbgJson = (await dbgRes.json().catch(() => ({}))) as {
+            data?: {
+              granular_scopes?: Array<{ scope?: string; target_ids?: string[] }>;
+            };
+          };
+          const idSet = new Set<string>();
+          for (const gs of dbgJson.data?.granular_scopes || []) {
+            if (
+              gs.scope &&
+              (gs.scope.startsWith("pages_") || gs.scope === "read_insights" || gs.scope.startsWith("instagram_"))
+            ) {
+              for (const tid of gs.target_ids || []) {
+                if (tid) idSet.add(tid);
+              }
+            }
+          }
+          granularTargetIds = Array.from(idSet);
+          for (const pid of granularTargetIds.slice(0, 20)) {
+            const pRes = await fetchWithTimeout(
+              `https://graph.facebook.com/v21.0/${encodeURIComponent(pid)}?fields=${encodeURIComponent(pageFields)}&access_token=${encodeURIComponent(accessToken)}`
+            );
+            if (pRes.ok) {
+              const pObj = (await pRes.json().catch(() => null)) as MetaPageItem | null;
+              if (pObj?.id) pagesList.push(pObj);
+            } else if (!directPageErr) {
+              const eBody = (await pRes.json().catch(() => ({}))) as { error?: { message?: string } };
+              directPageErr = eBody?.error?.message || `HTTP ${pRes.status}`;
+            }
+          }
+        }
+      }
 
       const existingSession = readSession(req);
       const userId = existingSession?.id || `meta_${meData.id || crypto.randomBytes(6).toString("hex")}`;
@@ -1138,7 +1200,7 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
       const nowIso = new Date().toISOString();
       let importedCount = 0;
 
-      for (const page of pagesData.data || []) {
+      for (const page of pagesList) {
         if (savedState.platform === "facebook") {
           const fbAcc: ConnectedAccount = {
             id: `acc_fb_${page.id.slice(0, 10)}`,
@@ -1190,13 +1252,27 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
       }
 
       if (importedCount === 0) {
-        const pageCount = (pagesData.data || []).length;
+        const permRes = await fetchWithTimeout(
+          `https://graph.facebook.com/v21.0/me/permissions?access_token=${encodeURIComponent(accessToken)}`
+        );
+        const permJson = permRes.ok
+          ? ((await permRes.json().catch(() => ({ data: [] }))) as {
+              data?: Array<{ permission: string; status: string }>;
+            })
+          : { data: [] };
+        const granted = (permJson.data || [])
+          .filter((p) => p.status === "granted")
+          .map((p) => p.permission);
+        const diag = `Granted scopes: ${granted.length ? granted.join(", ") : "none"}${
+          granularTargetIds.length ? ` · Selected IDs: ${granularTargetIds.length}` : ""
+        }${directPageErr ? ` · Graph error: ${directPageErr}` : ""}`;
+        const pageCount = pagesList.length;
         const hint =
           savedState.platform === "instagram"
             ? pageCount === 0
-              ? "Meta returned 0 Facebook Pages. Make sure you created a Facebook Page, linked your Instagram Creator/Business account to it, and ticked that Page during Facebook Login."
-              : `Found ${pageCount} Facebook Page(s) (${(pagesData.data || []).map((p) => p.name || p.id).join(", ")}), but none has a linked Instagram Professional (Creator/Business) account.`
-            : "Meta returned 0 Facebook Pages. Make sure you selected your Facebook Page during the login prompt.";
+              ? `Meta returned 0 Facebook Pages. (${diag})`
+              : `Found ${pageCount} Facebook Page(s) (${pagesList.map((p) => p.name || p.id).join(", ")}), but none has a linked Instagram Professional account.`
+            : `Meta returned 0 Facebook Pages. (${diag})`;
         return NextResponse.redirect(`${origin}/accounts?error=${encodeURIComponent(hint)}`);
       }
 
@@ -1236,11 +1312,211 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
     }
   }
 
+  if (method === "GET" && route === "/auth/instagram") {
+    const origin = getOrigin(req);
+    if (!isInstagramConfigured()) {
+      const msg = encodeURIComponent(
+        "Direct Instagram login is not configured yet. Add INSTAGRAM_APP_ID and INSTAGRAM_APP_SECRET in Vercel."
+      );
+      return NextResponse.redirect(`${origin}/accounts?error=${msg}`);
+    }
+    const nonce = crypto.randomBytes(16).toString("hex");
+    const signedState = signToken({ nonce }, getSecret());
+    const params = new URLSearchParams({
+      client_id: process.env.INSTAGRAM_APP_ID || "",
+      redirect_uri: getInstagramRedirectUri(req),
+      response_type: "code",
+      scope: IG_DIRECT_SCOPES,
+      state: nonce,
+    });
+    const res = NextResponse.redirect(
+      `https://www.instagram.com/oauth/authorize?${params.toString()}`
+    );
+    setHttpCookie(res, IG_STATE_COOKIE, signedState, 600, req);
+    return res;
+  }
+
+  if (method === "GET" && route === "/auth/instagram/callback") {
+    const origin = getOrigin(req);
+    if (!isInstagramConfigured()) {
+      const msg = encodeURIComponent("Instagram API keys are missing on server.");
+      return NextResponse.redirect(`${origin}/accounts?error=${msg}`);
+    }
+    const errDesc =
+      req.nextUrl.searchParams.get("error_description") ||
+      req.nextUrl.searchParams.get("error_reason") ||
+      req.nextUrl.searchParams.get("error");
+    if (errDesc) {
+      return NextResponse.redirect(`${origin}/accounts?error=${encodeURIComponent(errDesc)}`);
+    }
+    const rawCode = req.nextUrl.searchParams.get("code") || "";
+    const code = rawCode.replace(/#_$/, "");
+    const state = req.nextUrl.searchParams.get("state") || "";
+    const savedState = verifyToken<{ nonce: string }>(
+      req.cookies.get(IG_STATE_COOKIE)?.value,
+      getSecret()
+    );
+    if (!code || !savedState || savedState.nonce !== state) {
+      return NextResponse.redirect(
+        `${origin}/accounts?error=${encodeURIComponent("Invalid Instagram OAuth state. Please try again.")}`
+      );
+    }
+
+    try {
+      const formBody = new URLSearchParams({
+        client_id: process.env.INSTAGRAM_APP_ID || "",
+        client_secret: process.env.INSTAGRAM_APP_SECRET || "",
+        grant_type: "authorization_code",
+        redirect_uri: getInstagramRedirectUri(req),
+        code,
+      });
+      const shortRes = await fetchWithTimeout("https://api.instagram.com/oauth/access_token", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: formBody.toString(),
+      });
+      if (!shortRes.ok) {
+        const errBody = (await shortRes.json().catch(() => ({}))) as {
+          error_message?: string;
+          error?: { message?: string };
+        };
+        const detail = errBody?.error_message || errBody?.error?.message || `HTTP ${shortRes.status}`;
+        return NextResponse.redirect(
+          `${origin}/accounts?error=${encodeURIComponent(`Instagram token exchange failed: ${detail}`)}`
+        );
+      }
+      const shortJson = (await shortRes.json().catch(() => ({}))) as {
+        access_token?: string;
+        user_id?: string | number;
+        data?: Array<{ access_token?: string; user_id?: string | number }>;
+      };
+      const shortToken = shortJson.access_token || shortJson.data?.[0]?.access_token;
+      const scopedUserId = String(shortJson.user_id || shortJson.data?.[0]?.user_id || "");
+      if (!shortToken) {
+        return NextResponse.redirect(
+          `${origin}/accounts?error=${encodeURIComponent("Instagram did not return an access token.")}`
+        );
+      }
+
+      let accessToken = shortToken;
+      let expiresIn = 3600;
+      const longParams = new URLSearchParams({
+        grant_type: "ig_exchange_token",
+        client_secret: process.env.INSTAGRAM_APP_SECRET || "",
+        access_token: shortToken,
+      });
+      const longRes = await fetchWithTimeout(
+        `https://graph.instagram.com/access_token?${longParams.toString()}`
+      );
+      if (longRes.ok) {
+        const longData = (await longRes.json().catch(() => ({}))) as {
+          access_token?: string;
+          expires_in?: number;
+        };
+        if (longData.access_token) {
+          accessToken = longData.access_token;
+          expiresIn = longData.expires_in || 60 * 60 * 24 * 60;
+        }
+      }
+
+      const igFields = "user_id,username,name,account_type,profile_picture_url,followers_count,follows_count,media_count";
+      const meRes = await fetchWithTimeout(
+        `https://graph.instagram.com/v21.0/me?fields=${encodeURIComponent(igFields)}&access_token=${encodeURIComponent(accessToken)}`
+      );
+      if (!meRes.ok) {
+        const errBody = (await meRes.json().catch(() => ({}))) as { error?: { message?: string } };
+        const detail = errBody?.error?.message || `HTTP ${meRes.status}`;
+        return NextResponse.redirect(
+          `${origin}/accounts?error=${encodeURIComponent(`Instagram profile error: ${detail}`)}`
+        );
+      }
+      type IgProfile = {
+        id?: string;
+        user_id?: string;
+        username?: string;
+        name?: string;
+        account_type?: string;
+        profile_picture_url?: string;
+        followers_count?: number;
+        media_count?: number;
+      };
+      const meJson = (await meRes.json().catch(() => ({}))) as IgProfile & { data?: IgProfile[] };
+      const ig = meJson.data?.[0] || meJson;
+      const igId = String(ig.user_id || ig.id || scopedUserId);
+      if (!igId) {
+        return NextResponse.redirect(
+          `${origin}/accounts?error=${encodeURIComponent("Instagram profile did not include an account ID.")}`
+        );
+      }
+
+      const existingSession = readSession(req);
+      const userId = existingSession?.id || `ig_${igId}`;
+      const mergedAccounts = [...readAccountsCookie(req, userId)];
+      const nowIso = new Date().toISOString();
+
+      const igAcc: ConnectedAccount = {
+        id: `acc_ig_${igId.slice(0, 10)}`,
+        platform: "instagram",
+        handle: ig.username ? `@${ig.username}` : igId,
+        displayName: ig.name || ig.username || "Instagram Account",
+        externalId: igId,
+        avatarUrl: ig.profile_picture_url,
+        status: "live",
+        followers: Number(ig.followers_count ?? 0),
+        totalViews: 0,
+        videoCount: Number(ig.media_count ?? 0),
+        viewsLast48h: 0,
+        liveViewsPerMin: 0,
+        engagementRatePct: 0,
+        permissions: IG_DIRECT_SCOPES.split(","),
+        lastSyncedAt: nowIso,
+      };
+      const idx = mergedAccounts.findIndex((a) => a.platform === "instagram" && a.externalId === igId);
+      if (idx >= 0) mergedAccounts[idx] = { ...mergedAccounts[idx], ...igAcc };
+      else mergedAccounts.unshift(igAcc);
+
+      const res = NextResponse.redirect(`${origin}/accounts?connected=instagram`);
+      setHttpCookie(res, IG_STATE_COOKIE, "", 0, req);
+      setHttpCookie(
+        res,
+        IG_TOKEN_COOKIE,
+        signToken(
+          {
+            accessToken,
+            expiresAt: Date.now() + expiresIn * 1000,
+            scope: IG_DIRECT_SCOPES,
+          },
+          getSecret()
+        ),
+        SESSION_TTL_SEC,
+        req
+      );
+      if (!existingSession) {
+        const igSession: SessionUser = {
+          id: userId,
+          name: ig.name || ig.username || "Instagram Creator",
+          email: "",
+          picture: ig.profile_picture_url,
+          provider: "meta",
+          exp: Date.now() + SESSION_TTL_SEC * 1000,
+        };
+        setHttpCookie(res, SESSION_COOKIE, signToken(igSession, getSecret()), SESSION_TTL_SEC, req);
+      }
+      writeAccountsCookie(res, userId, mergedAccounts, req);
+      return res;
+    } catch {
+      return NextResponse.redirect(
+        `${origin}/accounts?error=${encodeURIComponent("Instagram OAuth failed. Please try again.")}`
+      );
+    }
+  }
+
   if (method === "POST" && route === "/auth/logout") {
     const res = NextResponse.json({ authenticated: false });
     setHttpCookie(res, SESSION_COOKIE, "", 0, req);
     setHttpCookie(res, TOKEN_COOKIE, "", 0, req);
     setHttpCookie(res, META_TOKEN_COOKIE, "", 0, req);
+    setHttpCookie(res, IG_TOKEN_COOKIE, "", 0, req);
     return res;
   }
 

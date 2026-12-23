@@ -38,6 +38,7 @@ interface SocialAccount {
 interface HealthStatus {
   googleConfigured?: boolean;
   metaConfigured?: boolean;
+  instagramConfigured?: boolean;
 }
 
 export default function AccountsPage() {
@@ -116,15 +117,23 @@ export default function AccountsPage() {
       window.location.href = `${API_BASE}/api/auth/google`;
       return;
     }
+    if (platform === "instagram") {
+      if (!health.instagramConfigured) {
+        setModalNotice(
+          "Add INSTAGRAM_APP_ID and INSTAGRAM_APP_SECRET (from Meta Dashboard → Instagram → API setup with Instagram login) in Vercel to enable direct Instagram login."
+        );
+        return;
+      }
+      window.location.href = `${API_BASE}/api/auth/instagram`;
+      return;
+    }
     if (!health.metaConfigured) {
       setModalNotice(
-        `Add META_APP_ID and META_APP_SECRET in Vercel Environment Variables to enable ${
-          platform === "instagram" ? "Instagram" : "Facebook"
-        } login.`
+        "Add META_APP_ID and META_APP_SECRET in Vercel Environment Variables to enable Facebook login."
       );
       return;
     }
-    window.location.href = `${API_BASE}/api/auth/meta?platform=${platform}`;
+    window.location.href = `${API_BASE}/api/auth/meta?platform=facebook`;
   };
 
   const platformChoices: Array<{
@@ -150,9 +159,9 @@ export default function AccountsPage() {
     {
       id: "instagram",
       name: "Instagram",
-      subtitle: "Sign in with Meta for Instagram Creator / Business accounts",
+      subtitle: "Sign in directly with Instagram (no Facebook Page needed)",
       perms: "Reels · Posts · Insights · Publishing",
-      ready: Boolean(health.metaConfigured),
+      ready: Boolean(health.instagramConfigured),
       icon: Instagram,
       accent: "text-fuchsia-400",
       bg: "bg-fuchsia-500/15 border-fuchsia-500/30",
@@ -430,7 +439,7 @@ export default function AccountsPage() {
                                 : "bg-amber-500/15 text-amber-300"
                             }`}
                           >
-                            {item.ready ? "Ready" : "Needs Meta Key"}
+                            {item.ready ? "Ready" : item.id === "instagram" ? "Needs IG Key" : "Needs Meta Key"}
                           </span>
                         </div>
                         <div className="text-xs text-slate-400 truncate mt-0.5">{item.subtitle}</div>
