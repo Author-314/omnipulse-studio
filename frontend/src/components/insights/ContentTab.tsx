@@ -24,6 +24,7 @@ interface ContentTabProps {
   range: DateRangePreset;
   onRangeChange: (next: DateRangePreset) => void;
   onOpenAdvanced: (report: AdvancedReportId) => void;
+  onSelectVideo?: (video: VideoSummaryItem) => void;
 }
 
 function VideoThumb({ item }: { item: VideoSummaryItem }) {
@@ -51,7 +52,7 @@ function VideoThumb({ item }: { item: VideoSummaryItem }) {
   );
 }
 
-export function ContentTab({ data, range, onRangeChange, onOpenAdvanced }: ContentTabProps) {
+export function ContentTab({ data, range, onRangeChange, onOpenAdvanced, onSelectVideo }: ContentTabProps) {
   const [subTab, setSubTab] = useState<"all" | "shorts">("all");
   const c = data.content;
 
@@ -80,8 +81,8 @@ export function ContentTab({ data, range, onRangeChange, onOpenAdvanced }: Conte
             <h2 className="text-lg font-semibold">Key metrics</h2>
             <DateRangeControl
               value={range}
+              subtitle={data.rangeDatesSubtitle}
               onChange={onRangeChange}
-              onOpenAdvanced={() => onOpenAdvanced("top_content_28d")}
             />
           </div>
 
@@ -145,6 +146,59 @@ export function ContentTab({ data, range, onRangeChange, onOpenAdvanced }: Conte
               {c.trafficSources.length ? <ProportionBar items={c.trafficSources} /> : <EmptyState />}
             </button>
           </div>
+
+          <div className="studio-card p-5 space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <div className="font-semibold text-sm">
+                  All videos &amp; reels ({(c.allVideos || []).length})
+                </div>
+                <div className="text-xs text-slate-400">
+                  Click any video or reel to open its own video insights
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => onOpenAdvanced("top_content_28d")}
+                className="text-xs text-[#c4b5fd] hover:underline"
+              >
+                Table view
+              </button>
+            </div>
+            {(c.allVideos || []).length > 0 ? (
+              <div className="divide-y divide-white/[0.06]">
+                {(c.allVideos || []).map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => onSelectVideo?.(item)}
+                    className="w-full flex items-center justify-between gap-3 py-2.5 px-2 -mx-2 rounded-xl text-left hover:bg-white/[0.05] transition"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <VideoThumb item={item} />
+                      <div className="min-w-0">
+                        <div className="text-xs font-medium text-white truncate">{item.title}</div>
+                        <div className="text-[11px] text-slate-400 mt-0.5">
+                          {item.publishedAt} • {fmtCompact(item.likes)} likes
+                          {typeof item.comments === "number" ? ` • ${fmtCompact(item.comments)} comments` : ""}
+                          {item.watchHours > 0 ? ` • ${item.watchHours}h watch` : ""}
+                          {item.reach ? ` • ${fmtCompact(item.reach)} reach` : ""}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-3 shrink-0">
+                      <span className="text-xs font-mono-num font-semibold text-white">
+                        {fmtCompact(item.views)} views
+                      </span>
+                      <span className="text-[11px] text-[#c4b5fd] hidden sm:inline">Insights →</span>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <EmptyState />
+            )}
+          </div>
         </div>
       )}
 
@@ -154,8 +208,8 @@ export function ContentTab({ data, range, onRangeChange, onOpenAdvanced }: Conte
             <h2 className="text-lg font-semibold">Shorts performance</h2>
             <DateRangeControl
               value={range}
+              subtitle={data.rangeDatesSubtitle}
               onChange={onRangeChange}
-              onOpenAdvanced={() => onOpenAdvanced("top_content_28d")}
             />
           </div>
 
@@ -165,10 +219,8 @@ export function ContentTab({ data, range, onRangeChange, onOpenAdvanced }: Conte
                 <span className="text-xs text-slate-400">Shorts views</span>
                 <ProcessingClockHint days={2} />
               </div>
-              <div className="flex items-baseline gap-2 mt-1">
-                <span className="text-2xl font-bold font-mono-num">{fmtCompact(c.shorts.views.value)}</span>
-                <DeltaBadge metric={c.shorts.views} />
-              </div>
+              <div className="text-2xl font-bold font-mono-num mt-1">{fmtCompact(c.shorts.views.value)}</div>
+              <DeltaBadge delta={c.shorts.views.delta} className="mt-1.5" />
             </div>
 
             <div className="studio-card p-5">
@@ -201,9 +253,11 @@ export function ContentTab({ data, range, onRangeChange, onOpenAdvanced }: Conte
             {c.shorts.topShorts.length > 0 ? (
               <div className="space-y-2.5">
                 {c.shorts.topShorts.map((item) => (
-                  <div
+                  <button
                     key={item.id}
-                    className="flex items-center justify-between gap-3 rounded-xl px-2.5 py-2 hover:bg-white/[0.04]"
+                    type="button"
+                    onClick={() => onSelectVideo?.(item)}
+                    className="w-full text-left flex items-center justify-between gap-3 rounded-xl px-2.5 py-2 hover:bg-white/[0.06] transition"
                   >
                     <div className="flex items-center gap-3 min-w-0">
                       <VideoThumb item={item} />
@@ -214,10 +268,13 @@ export function ContentTab({ data, range, onRangeChange, onOpenAdvanced }: Conte
                         </div>
                       </div>
                     </div>
-                    <span className="text-xs font-mono-num font-semibold shrink-0">
-                      {fmtCompact(item.views)}
-                    </span>
-                  </div>
+                    <div className="flex items-center gap-2.5 shrink-0">
+                      <span className="text-xs font-mono-num font-semibold">
+                        {fmtCompact(item.views)}
+                      </span>
+                      <span className="text-[11px] text-[#c4b5fd] hidden sm:inline">Insights →</span>
+                    </div>
+                  </button>
                 ))}
               </div>
             ) : (

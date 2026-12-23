@@ -7,7 +7,7 @@ import { DeltaBadge } from "./DeltaBadge";
 import { EmptyState } from "./EmptyState";
 import { HourlyBarChart } from "./HourlyBarChart";
 import { ProportionBar } from "./ProportionBar";
-import { TimeSeriesChart } from "./TimeSeriesChart";
+import { ProcessingClockHint, TimeSeriesChart } from "./TimeSeriesChart";
 import type {
   AdvancedReportId,
   DateRangePreset,
@@ -56,6 +56,7 @@ export function OverviewTab({
   onRangeChange,
   onOpenAdvanced,
   onNavigateTab,
+  onSelectVideo,
 }: {
   data: InsightsDataBundle;
   live48hOffset: number;
@@ -64,6 +65,7 @@ export function OverviewTab({
   onRangeChange: (next: DateRangePreset) => void;
   onOpenAdvanced: (report: AdvancedReportId, metric?: string) => void;
   onNavigateTab: (tab: InsightsTabKey) => void;
+  onSelectVideo?: (video: VideoSummaryItem) => void;
 }) {
   const ov = data.overview;
 
@@ -188,13 +190,21 @@ export function OverviewTab({
               {ov.watchedRightNow.length > 0 ? (
                 <div className="space-y-2.5">
                   {ov.watchedRightNow.map((item) => (
-                    <div key={item.id} className="flex items-center gap-3">
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onSelectVideo?.(item);
+                      }}
+                      className="flex items-center gap-3 w-full text-left rounded-lg px-1.5 py-1 -mx-1.5 hover:bg-white/[0.06] transition"
+                    >
                       <VideoThumb item={item} size="sm" />
                       <div className="flex-1 min-w-0 text-xs text-slate-200 truncate">{item.title}</div>
                       <div className="text-xs font-medium font-mono-num text-white shrink-0">
                         {fmtCompact(item.views)}
                       </div>
-                    </div>
+                    </button>
                   ))}
                 </div>
               ) : (
@@ -235,7 +245,7 @@ export function OverviewTab({
               <>
                 <button
                   type="button"
-                  onClick={() => onOpenAdvanced("first_24h_performance")}
+                  onClick={() => (onSelectVideo ? onSelectVideo(ov.recentVideo) : onOpenAdvanced("first_24h_performance"))}
                   className="flex items-center gap-3 w-full text-left group"
                 >
                   <VideoThumb item={ov.recentVideo} size="md" />
@@ -261,29 +271,39 @@ export function OverviewTab({
             )}
           </div>
 
-          <button
-            type="button"
-            onClick={() => onOpenAdvanced("top_content_28d")}
-            className="studio-card-interactive p-5 text-left space-y-3"
-          >
-            <div>
-              <div className="font-semibold text-sm">Top content</div>
-              <div className="text-xs text-slate-400">Views • {data.rangeLabel}</div>
+          <div className="studio-card-interactive p-5 text-left space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <div className="font-semibold text-sm">Top content</div>
+                <div className="text-xs text-slate-400">Click any video for its own insights</div>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigateTab("hub_content")}
+                className="text-xs text-[#c4b5fd] hover:underline shrink-0"
+              >
+                All videos
+              </button>
             </div>
             {ov.topContent28d.length > 0 ? (
-              <div className="space-y-2.5">
+              <div className="space-y-2">
                 {ov.topContent28d.map((item) => (
-                  <div key={item.id} className="flex items-center gap-3">
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => (onSelectVideo ? onSelectVideo(item) : onOpenAdvanced("top_content_28d"))}
+                    className="flex items-center gap-3 w-full text-left rounded-lg px-1.5 py-1 -mx-1.5 hover:bg-white/[0.06] transition"
+                  >
                     <VideoThumb item={item} size="sm" />
                     <div className="flex-1 min-w-0 text-xs text-slate-200 truncate">{item.title}</div>
                     <div className="text-xs font-medium font-mono-num shrink-0">{fmtCompact(item.views)}</div>
-                  </div>
+                  </button>
                 ))}
               </div>
             ) : (
               <EmptyState />
             )}
-          </button>
+          </div>
 
           <button
             type="button"

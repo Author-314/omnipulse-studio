@@ -65,6 +65,12 @@ export interface VideoSummaryItem {
   subscribersDelta: number;
   avgViewPct: number;
   likes: number;
+  comments?: number;
+  shares?: number;
+  saved?: number;
+  reach?: number;
+  permalink?: string;
+  platform?: "youtube" | "instagram" | "facebook";
   thumbnailUrl?: string;
   thumbGradient: [string, string];
   live48hBars: number[];
@@ -139,6 +145,7 @@ export interface InsightsDataBundle {
     topDemographicsSub: string;
   };
   content: {
+    allVideos?: VideoSummaryItem[];
     allViewsSeries: TimeSeriesPoint[];
     newViewersByFormat: SegmentItem[];
     regularViewersByFormat: SegmentItem[];
