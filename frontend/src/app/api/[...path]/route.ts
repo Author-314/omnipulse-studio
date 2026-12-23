@@ -64,7 +64,7 @@ const TOKEN_COOKIE = "omnipulse_yt_token";
 const ACCOUNTS_COOKIE = "omnipulse_accounts";
 const SCHEDULES_COOKIE = "omnipulse_schedules";
 const SESSION_TTL_SEC = 60 * 60 * 24 * 7;
-const INTERVAL_SEC = 90;
+const INTERVAL_SEC = 60;
 
 const YOUTUBE_SCOPES = [
   "openid",
@@ -289,6 +289,234 @@ function getDateRangeBounds(range: string): { startDate: string; endDate: string
   }
 }
 
+// ─── Supabase PostgREST Live Snapshot Helpers (zero extra dependencies) ──────
+function getSupabaseConfig(): { url: string; key: string } | null {
+  const url = (process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || "").replace(/\/$/, "");
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SECRET_KEY || "";
+  if (!url || !key) return null;
+  return { url, key };
+}
+
+async function sbFetch(path: string, init?: RequestInit): Promise<Response | null> {
+  const cfg = getSupabaseConfig();
+  if (!cfg) return null;
+  try {
+    return await fetchWithTimeout(
+      `${cfg.url}/rest/v1/${path}`,
+      {
+        ...init,
+        headers: {
+          apikey: cfg.key,
+          Authorization: `Bearer ${cfg.key}`,
+          "Content-Type": "application/json",
+          ...(init?.headers || {}),
+        },
+      },
+      5000
+    );
+  } catch {
+    return null;
+  }
+}
+
+async function upsertTrackedChannel(params: {
+  channelId: string;
+  userId: string;
+  title: string;
+  handle: string;
+  avatarUrl?: string;
+  refreshToken?: string;
+}): Promise<void> {
+  if (!getSupabaseConfig() || !params.refreshToken) return;
+  await sbFetch("tracked_channels?on_conflict=channel_id", {
+    method: "POST",
+    headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+    body: JSON.stringify([
+      {
+        channel_id: params.channelId,
+        user_id: params.userId,
+        title: params.title,
+        handle: params.handle,
+        avatar_url: params.avatarUrl || null,
+        refresh_token: params.refreshToken,
+        updated_at: new Date().toISOString(),
+      },
+    ]),
+  });
+}
+
+async function recordChannelSnapshot(acc: ConnectedAccount): Promise<boolean> {
+  if (!getSupabaseConfig() || acc.platform !== "youtube" || !acc.externalId) return false;
+  const checkRes = await sbFetch(
+    `channel_snapshots?channel_id=eq.${encodeURIComponent(acc.externalId)}&select=captured_at&order=captured_at.desc&limit=1`
+  );
+  if (checkRes?.ok) {
+    const latest = (await checkRes.json().catch(() => [])) as Array<{ captured_at: string }>;
+    if (latest[0]?.captured_at) {
+      const ageMs = Date.now() - new Date(latest[0].captured_at).getTime();
+      if (ageMs < 55_000) return false;
+    }
+  }
+  const ins = await sbFetch("channel_snapshots", {
+    method: "POST",
+    headers: { Prefer: "return=minimal" },
+    body: JSON.stringify([
+      {
+        channel_id: acc.externalId,
+        views: acc.totalViews || 0,
+        subscribers: acc.followers || 0,
+        video_count: acc.videoCount || 0,
+        captured_at: new Date().toISOString(),
+      },
+    ]),
+  });
+  if (Math.random() < 0.05) {
+    const cutoff = new Date(Date.now() - 50 * 3600 * 1000).toISOString();
+    await sbFetch(`channel_snapshots?captured_at=lt.${encodeURIComponent(cutoff)}`, {
+      method: "DELETE",
+    });
+  }
+  return Boolean(ins?.ok);
+}
+
+interface LiveTrackingStats {
+  enabled: boolean;
+  snapshotCount: number;
+  trackingSince: string | null;
+  viewsLast60m: number;
+  viewsLast48hSnapshot: number;
+  viewsPerMin: number;
+  viewsPerSec: number;
+  buckets60m: Array<{ label: string; youtube: number; instagram: number; facebook: number; total: number }>;
+}
+
+async function loadLiveSnapshotMetrics(channelIds: string[]): Promise<LiveTrackingStats> {
+  const enabled = Boolean(getSupabaseConfig());
+  const emptyBuckets = Array.from({ length: 12 }, (_, idx) => {
+    const minsAgo = (11 - idx) * 5;
+    return {
+      label: minsAgo === 0 ? "Now" : `-${minsAgo}m`,
+      youtube: 0,
+      instagram: 0,
+      facebook: 0,
+      total: 0,
+    };
+  });
+  if (!enabled || channelIds.length === 0) {
+    return {
+      enabled,
+      snapshotCount: 0,
+      trackingSince: null,
+      viewsLast60m: 0,
+      viewsLast48hSnapshot: 0,
+      viewsPerMin: 0,
+      viewsPerSec: 0,
+      buckets60m: emptyBuckets,
+    };
+  }
+
+  const since48h = new Date(Date.now() - 48 * 3600 * 1000).toISOString();
+  const inClause = channelIds.map((id) => `"${id.replace(/"/g, "")}"`).join(",");
+  const res = await sbFetch(
+    `channel_snapshots?channel_id=in.(${encodeURIComponent(inClause)})&captured_at=gte.${encodeURIComponent(since48h)}&select=channel_id,views,captured_at&order=captured_at.asc&limit=3000`
+  );
+  if (!res?.ok) {
+    return {
+      enabled,
+      snapshotCount: 0,
+      trackingSince: null,
+      viewsLast60m: 0,
+      viewsLast48hSnapshot: 0,
+      viewsPerMin: 0,
+      viewsPerSec: 0,
+      buckets60m: emptyBuckets,
+    };
+  }
+
+  const rows = (await res.json().catch(() => [])) as Array<{
+    channel_id: string;
+    views: number;
+    captured_at: string;
+  }>;
+  if (rows.length === 0) {
+    return {
+      enabled,
+      snapshotCount: 0,
+      trackingSince: null,
+      viewsLast60m: 0,
+      viewsLast48hSnapshot: 0,
+      viewsPerMin: 0,
+      viewsPerSec: 0,
+      buckets60m: emptyBuckets,
+    };
+  }
+
+  const byCh = new Map<string, Array<{ views: number; ts: number }>>();
+  for (const r of rows) {
+    const list = byCh.get(r.channel_id) || [];
+    list.push({ views: Number(r.views || 0), ts: new Date(r.captured_at).getTime() });
+    byCh.set(r.channel_id, list);
+  }
+
+  const now = Date.now();
+  const oneHourAgo = now - 60 * 60 * 1000;
+  let viewsLast48hSnapshot = 0;
+  let viewsLast60m = 0;
+  let rateViews = 0;
+  let rateMinutes = 0;
+  const bucketTotals = Array(12).fill(0) as number[];
+
+  for (const pts of byCh.values()) {
+    if (pts.length < 2) continue;
+    const first = pts[0];
+    const last = pts[pts.length - 1];
+    viewsLast48hSnapshot += Math.max(0, last.views - first.views);
+
+    const recentPts = pts.filter((p) => p.ts >= oneHourAgo);
+    if (recentPts.length >= 2) {
+      viewsLast60m += Math.max(0, recentPts[recentPts.length - 1].views - recentPts[0].views);
+    }
+    for (let i = 1; i < pts.length; i++) {
+      const prev = pts[i - 1];
+      const cur = pts[i];
+      if (cur.ts < oneHourAgo) continue;
+      const delta = Math.max(0, cur.views - prev.views);
+      const minsAgo = (now - cur.ts) / 60_000;
+      const idx = Math.min(11, Math.max(0, 11 - Math.floor(minsAgo / 5)));
+      bucketTotals[idx] += delta;
+    }
+
+    const refPt = recentPts.length >= 2 ? recentPts[0] : first;
+    const elapsedMin = Math.max(1, (last.ts - refPt.ts) / 60_000);
+    rateViews += Math.max(0, last.views - refPt.views);
+    rateMinutes = Math.max(rateMinutes, elapsedMin);
+  }
+
+  const viewsPerMin = rateMinutes > 0 ? Number((rateViews / rateMinutes).toFixed(2)) : 0;
+  const viewsPerSec = Number((viewsPerMin / 60).toFixed(4));
+  const buckets60m = bucketTotals.map((yt, idx) => {
+    const minsAgo = (11 - idx) * 5;
+    return {
+      label: minsAgo === 0 ? "Now" : `-${minsAgo}m`,
+      youtube: yt,
+      instagram: 0,
+      facebook: 0,
+      total: yt,
+    };
+  });
+
+  return {
+    enabled,
+    snapshotCount: rows.length,
+    trackingSince: rows[0]?.captured_at || null,
+    viewsLast60m,
+    viewsLast48hSnapshot,
+    viewsPerMin,
+    viewsPerSec,
+    buckets60m,
+  };
+}
+
 async function queryYouTubeAnalytics(
   accessToken: string,
   params: Record<string, string>
@@ -365,7 +593,6 @@ async function fetchRealYouTubeChannels(
       };
     }
 
-    // YouTube Analytics API has a 24-48h reporting lag; query last 7 days and sum latest 2 available days
     let recent48hViews = 0;
     const recentReport = await queryYouTubeAnalytics(accessToken, {
       startDate: isoDateDaysAgo(7),
@@ -387,11 +614,11 @@ async function fetchRealYouTubeChannels(
       const totalViews = Number(ch.statistics?.viewCount || 0);
       const videoCount = Number(ch.statistics?.videoCount || 0);
       const idx = accounts.findIndex((a) => a.externalId === ch.id);
+
       const avatarUrl =
         ch.snippet?.thumbnails?.medium?.url ||
         ch.snippet?.thumbnails?.high?.url ||
         ch.snippet?.thumbnails?.default?.url;
-
       const updatedAcc: ConnectedAccount = {
         id: idx >= 0 ? accounts[idx].id : `acc_yt_${ch.id.slice(0, 10)}`,
         platform: "youtube",
@@ -439,7 +666,8 @@ function buildPulse(
     sharePct: number;
     avgDurationSec: number;
     color: string;
-  }> = []
+  }> = [],
+  liveTracking?: LiveTrackingStats
 ) {
   const filtered =
     accountId && accountId !== "all"
@@ -541,8 +769,18 @@ function buildPulse(
     totalFollowers,
     deltaSinceLastSync: 0,
     byPlatform,
-    buckets60m,
+    buckets60m: liveTracking && liveTracking.snapshotCount >= 2 ? liveTracking.buckets60m : buckets60m,
     dailyVelocity,
+    liveTracking: liveTracking || {
+      enabled: Boolean(getSupabaseConfig()),
+      snapshotCount: 0,
+      trackingSince: null,
+      viewsLast60m: 0,
+      viewsLast48hSnapshot: 0,
+      viewsPerMin: 0,
+      viewsPerSec: 0,
+      buckets60m,
+    },
     liveSources: realSources.length > 0 ? realSources : liveSources,
     activeAccounts: accounts,
   };
@@ -550,14 +788,19 @@ function buildPulse(
 
 const TRAFFIC_LABELS: Record<string, string> = {
   SHORTS: "Shorts feed",
+  SHORTS_CONTENT_LINKS: "Shorts related link",
   YT_SEARCH: "YouTube search",
   SUBSCRIBER: "Browse features",
   RELATED_VIDEO: "Suggested videos",
   EXT_URL: "External",
   YT_CHANNEL: "Channel pages",
+  YT_OTHER_PAGE: "Other YouTube features",
   NO_LINK_OTHER: "Direct or unknown",
   PLAYLIST: "Playlists",
   NOTIFICATION: "Notifications",
+  END_SCREEN: "End screens",
+  ANNOTATION: "Cards & annotations",
+  ADVERTISING: "YouTube advertising",
 };
 
 const PALETTE = ["#7c6df6", "#38bdf8", "#f97316", "#fb7185", "#34d399", "#c4b5fd"];
@@ -571,7 +814,8 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
     return NextResponse.json({
       status: "ok",
       service: "omnipulse-vercel-api",
-      storageMode: "signed-cookie",
+      storageMode: getSupabaseConfig() ? "supabase+signed-cookie" : "signed-cookie",
+      supabaseConnected: Boolean(getSupabaseConfig()),
       syncIntervalSec: INTERVAL_SEC,
       googleConfigured: isGoogleConfigured(),
     });
@@ -680,6 +924,21 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
 
       const existingAccounts = readAccountsCookie(req, profile.sub);
       const ytResult = await fetchRealYouTubeChannels(tokenData.access_token, existingAccounts);
+      await Promise.all(
+        ytResult.accounts
+          .filter((a) => a.platform === "youtube")
+          .map(async (acc) => {
+            await upsertTrackedChannel({
+              channelId: acc.externalId,
+              userId: profile.sub,
+              title: acc.displayName,
+              handle: acc.handle,
+              avatarUrl: acc.avatarUrl,
+              refreshToken: oauthTokens.refreshToken,
+            });
+            await recordChannelSnapshot(acc);
+          })
+      );
 
       const sessionUser: SessionUser = {
         id: profile.sub,
@@ -713,7 +972,6 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
   let accounts = session ? readAccountsCookie(req, session.id) : [];
   let schedules = session ? readSchedulesCookie(req, session.id) : [];
 
-  // Real historical YouTube Insights (Data API v3 + Analytics API v2)
   if (method === "GET" && route === "/youtube/insights") {
     if (!session) {
       return NextResponse.json({
@@ -732,7 +990,6 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
     const range = req.nextUrl.searchParams.get("range") || "28d";
     const { startDate, endDate } = getDateRangeBounds(range);
 
-    // 1. Channel info + uploads playlist
     const chRes = await fetchWithTimeout(
       "https://www.googleapis.com/youtube/v3/channels?part=snippet,statistics,contentDetails&mine=true",
       { headers: { Authorization: `Bearer ${token}` } },
@@ -771,7 +1028,6 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
 
     const uploadsId = ch.contentDetails?.relatedPlaylists?.uploads;
 
-    // 2. Fetch real uploaded videos + Analytics API reports in parallel
     const [videosRaw, dailyRep, trafficRep, geoRep, deviceRep, perVideoRep, recent7dRep] = await Promise.all([
       (async () => {
         if (!uploadsId) return [];
@@ -936,7 +1192,6 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
       dailySeries.reduce((s, p) => s + p.watchHours, 0).toFixed(1)
     );
     const totalSubsDelta = dailySeries.reduce((s, p) => s + p.subsNet, 0);
-
     const recent7dSeries = recent7dRep.rows.map((r, index) => {
       const dateStr = String(r[0]);
       const d = new Date(`${dateStr}T00:00:00Z`);
@@ -1017,6 +1272,90 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
     return res;
   }
 
+  if (method === "GET" && route === "/cron/snapshot") {
+    const secret = process.env.CRON_SECRET;
+    if (secret) {
+      const auth = req.headers.get("authorization") || "";
+      const qsSecret = req.nextUrl.searchParams.get("secret") || "";
+      if (auth !== `Bearer ${secret}` && qsSecret !== secret) {
+        return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+      }
+    }
+    if (!getSupabaseConfig()) {
+      return NextResponse.json({ ok: false, error: "Supabase not configured" }, { status: 500 });
+    }
+    const chRes = await sbFetch("tracked_channels?select=channel_id,title,handle,avatar_url,refresh_token&limit=50");
+    if (!chRes?.ok) {
+      return NextResponse.json({ ok: false, error: "Failed to read tracked_channels" }, { status: 500 });
+    }
+    const tracked = (await chRes.json().catch(() => [])) as Array<{
+      channel_id: string;
+      title: string;
+      handle: string | null;
+      avatar_url: string | null;
+      refresh_token: string;
+    }>;
+    let updated = 0;
+    const clientId = process.env.GOOGLE_CLIENT_ID;
+    const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
+    if (clientId && clientSecret) {
+      for (const row of tracked) {
+        try {
+          const tokRes = await fetchWithTimeout(
+            "https://oauth2.googleapis.com/token",
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/x-www-form-urlencoded" },
+              body: new URLSearchParams({
+                client_id: clientId,
+                client_secret: clientSecret,
+                refresh_token: row.refresh_token,
+                grant_type: "refresh_token",
+              }).toString(),
+            },
+            6000
+          );
+          if (!tokRes.ok) continue;
+          const tok = (await tokRes.json()) as { access_token?: string };
+          if (!tok.access_token) continue;
+          const ytRes = await fetchWithTimeout(
+            `https://www.googleapis.com/youtube/v3/channels?part=statistics&id=${encodeURIComponent(row.channel_id)}`,
+            { headers: { Authorization: `Bearer ${tok.access_token}` } },
+            6000
+          );
+          if (!ytRes.ok) continue;
+          const ytJson = (await ytRes.json()) as {
+            items?: Array<{ statistics?: { viewCount?: string; subscriberCount?: string; videoCount?: string } }>;
+          };
+          const st = ytJson.items?.[0]?.statistics;
+          if (!st) continue;
+          const wrote = await recordChannelSnapshot({
+            id: `cron_${row.channel_id}`,
+            platform: "youtube",
+            handle: row.handle || "",
+            displayName: row.title,
+            externalId: row.channel_id,
+            status: "live",
+            followers: Number(st.subscriberCount || 0),
+            totalViews: Number(st.viewCount || 0),
+            videoCount: Number(st.videoCount || 0),
+            viewsLast48h: 0,
+            liveViewsPerMin: 0,
+            engagementRatePct: 0,
+            lastSyncedAt: new Date().toISOString(),
+          });
+          if (wrote) updated += 1;
+        } catch {
+          // continue next channel
+        }
+      }
+    }
+    return NextResponse.json(
+      { ok: true, tracked: tracked.length, updated, at: new Date().toISOString() },
+      { headers: { "Cache-Control": "no-store" } }
+    );
+  }
+
   if ((method === "GET" && route === "/live/pulse") || (method === "POST" && route === "/live/sync")) {
     const accountId = req.nextUrl.searchParams.get("accountId") || "all";
     let youtubeSyncError: string | undefined;
@@ -1089,8 +1428,38 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
       }
     }
 
+    const ytAccounts = accounts.filter((a) => a.platform === "youtube");
+    if (session && ytAccounts.length > 0) {
+      const tokCookie = readTokenCookie(req);
+      await Promise.all(
+        ytAccounts.map(async (acc) => {
+          if (tokCookie?.refreshToken) {
+            await upsertTrackedChannel({
+              channelId: acc.externalId,
+              userId: session.id,
+              title: acc.displayName,
+              handle: acc.handle,
+              avatarUrl: acc.avatarUrl,
+              refreshToken: tokCookie.refreshToken,
+            });
+          }
+          await recordChannelSnapshot(acc);
+        })
+      );
+    }
+    const targetIds =
+      accountId && accountId !== "all"
+        ? ytAccounts.filter((a) => a.id === accountId).map((a) => a.externalId)
+        : ytAccounts.map((a) => a.externalId);
+    const liveTracking = await loadLiveSnapshotMetrics(targetIds);
+    if (liveTracking.viewsPerMin > 0) {
+      accounts = accounts.map((a) =>
+        a.platform === "youtube" ? { ...a, liveViewsPerMin: liveTracking.viewsPerMin } : a
+      );
+    }
+
     const res = NextResponse.json(
-      { ...buildPulse(accounts, accountId, dailyVelocity, realSources), youtubeSyncError },
+      { ...buildPulse(accounts, accountId, dailyVelocity, realSources, liveTracking), youtubeSyncError },
       { headers: { "Cache-Control": "no-store" } }
     );
     if (session) writeAccountsCookie(res, session.id, accounts, req);
@@ -1189,7 +1558,6 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
     return res;
   }
 
-  // Real YouTube Channel Video Management (List, Edit, Delete)
   if (method === "GET" && route === "/youtube/videos") {
     if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     const { token } = await getValidAccessToken(req);
@@ -1383,7 +1751,7 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
   if (method === "DELETE" && route.startsWith("/schedules/")) {
     if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     const id = route.slice("/schedules/".length);
-    const nextSchedules = schedules.filter((s) => s.id !== id);
+    const nextSchedules = schedules.filter((a) => a.id !== id);
     if (nextSchedules.length === schedules.length) {
       return NextResponse.json({ error: "Scheduled item not found" }, { status: 404 });
     }

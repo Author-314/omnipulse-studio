@@ -5,7 +5,6 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
   BarChart3,
-  BookOpen,
   CalendarClock,
   LayoutDashboard,
   LogOut,
@@ -21,7 +20,6 @@ const PRIMARY_NAV = [
   { href: "/analytics/hub_overview", label: "Insights", icon: BarChart3, match: (p: string) => p.startsWith("/analytics") },
   { href: "/scheduler", label: "Scheduler", icon: CalendarClock, match: (p: string) => p.startsWith("/scheduler") },
   { href: "/accounts", label: "Accounts", icon: Users, match: (p: string) => p.startsWith("/accounts") },
-  { href: "/how-to", label: "API Guide", icon: BookOpen, match: (p: string) => p.startsWith("/how-to") },
 ];
 
 export function StudioShell({ children }: { children: React.ReactNode }) {

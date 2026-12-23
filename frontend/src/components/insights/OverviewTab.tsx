@@ -7,7 +7,7 @@ import { DeltaBadge } from "./DeltaBadge";
 import { EmptyState } from "./EmptyState";
 import { HourlyBarChart } from "./HourlyBarChart";
 import { ProportionBar } from "./ProportionBar";
-import { ProcessingClockHint, TimeSeriesChart } from "./TimeSeriesChart";
+import { TimeSeriesChart } from "./TimeSeriesChart";
 import type {
   AdvancedReportId,
   DateRangePreset,
@@ -317,26 +317,7 @@ export function OverviewTab({
           </button>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div
-            role="button"
-            tabIndex={0}
-            onClick={() => onNavigateTab("hub_audience")}
-            onKeyDown={(e) => e.key === "Enter" && onNavigateTab("hub_audience")}
-            className="studio-card-interactive p-5 cursor-pointer space-y-3"
-          >
-            <div className="flex items-start justify-between">
-              <div>
-                <div className="font-semibold text-sm">Monthly audience</div>
-                <div className="text-2xl font-bold font-mono-num mt-1">{fmtCompact(ov.monthlyAudienceTotal)}</div>
-              </div>
-              <ProcessingClockHint days={2} />
-            </div>
-            <div onClick={(e) => e.stopPropagation()}>
-              <TimeSeriesChart data={ov.monthlyAudienceSeries} height={120} ariaLabel="Monthly audience trend" />
-            </div>
-          </div>
-
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <button
             type="button"
             onClick={() => onNavigateTab("hub_audience")}

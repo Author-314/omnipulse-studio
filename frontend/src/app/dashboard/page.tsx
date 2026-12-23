@@ -18,6 +18,15 @@ interface LivePulseData {
   byPlatform: Record<Platform, { views48h: number; totalViews?: number; delta: number; accounts: number }>;
   buckets60m: { label: string; youtube: number; instagram: number; facebook: number; total: number }[];
   dailyVelocity?: { label: string; youtube: number; instagram: number; facebook: number; total: number }[];
+  liveTracking?: {
+    enabled: boolean;
+    snapshotCount: number;
+    trackingSince: string | null;
+    viewsLast60m: number;
+    viewsLast48hSnapshot: number;
+    viewsPerMin: number;
+    viewsPerSec: number;
+  };
   liveSources: {
     key: string;
     label: string;
@@ -47,7 +56,9 @@ export default function LivePulsePage() {
   const [pulse, setPulse] = useState<LivePulseData | null>(null);
   const [accountId, setAccountId] = useState("all");
   const [syncing, setSyncing] = useState(false);
-  const [countdown, setCountdown] = useState(90);
+  const [countdown, setCountdown] = useState(60);
+  const [chartMode, setChartMode] = useState<"live60m" | "daily14d">("daily14d");
+  const [liveDisplayViews, setLiveDisplayViews] = useState<number>(0);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -67,9 +78,17 @@ export default function LivePulsePage() {
 
   useEffect(() => {
     if (!pulse) return;
+    setLiveDisplayViews(pulse.totalChannelViews ?? 0);
+    if ((pulse.liveTracking?.viewsLast60m ?? 0) > 0) {
+      setChartMode("live60m");
+    }
+    const ratePerSec = pulse.liveTracking?.viewsPerSec ?? 0;
     const tick = () => {
       const rem = Math.max(0, Math.round((new Date(pulse.nextSyncAt).getTime() - Date.now()) / 1000));
       setCountdown(rem);
+      if (ratePerSec > 0) {
+        setLiveDisplayViews((prev) => prev + ratePerSec);
+      }
     };
     tick();
     const id = setInterval(tick, 1000);
@@ -100,12 +119,14 @@ export default function LivePulsePage() {
 
   if (!pulse) return <div className="text-sm text-slate-400">Syncing channel dashboard...</div>;
 
+  const hasDaily = Boolean(pulse.dailyVelocity && pulse.dailyVelocity.length > 0);
   const chartSeries =
-    pulse.dailyVelocity && pulse.dailyVelocity.length > 0 ? pulse.dailyVelocity : pulse.buckets60m;
+    chartMode === "live60m" || !hasDaily ? pulse.buckets60m : pulse.dailyVelocity || pulse.buckets60m;
   const chartTitle =
-    pulse.dailyVelocity && pulse.dailyVelocity.length > 0
-      ? "Daily View Velocity (Last 14 Days)"
-      : "View Velocity";
+    chartMode === "live60m" || !hasDaily
+      ? "Live View Velocity (Last 60m · 1m DB Snapshots)"
+      : "Daily View Velocity (Last 14 Days)";
+  const lt = pulse.liveTracking;
 
   return (
     <div className="space-y-6">
@@ -155,13 +176,22 @@ export default function LivePulsePage() {
       <section className="grid grid-cols-1 md:grid-cols-4 gap-4">
         <div className="p-[1px] rounded-[18px] bg-gradient-to-br from-[#7c6df6]/55 via-[#38bdf8]/40 to-[#fb7185]/45">
           <div className="rounded-[17px] bg-[#0b0e16] p-5 h-full">
-            <div className="text-xs uppercase tracking-wider text-slate-400">Latest 48h Views</div>
-            <div className="font-mono-num text-3xl font-bold mt-2 text-gradient-aurora">
-              {fmtCompact(pulse.totalLiveViews48h)}
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs uppercase tracking-wider text-slate-400">Live Total Views</span>
+              {lt?.enabled && (
+                <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 font-mono-num">
+                  {lt.snapshotCount} snap{lt.snapshotCount === 1 ? "" : "s"}
+                </span>
+              )}
             </div>
-            <div className="text-xs text-emerald-400 mt-1.5 inline-flex items-center gap-1 font-mono-num">
-              <TrendingUp className="w-3.5 h-3.5" />
-              {fmtCompact(pulse.totalChannelViews ?? 0)} lifetime views
+            <div className="font-mono-num text-2xl md:text-3xl font-bold mt-2 text-gradient-aurora">
+              {Math.floor(liveDisplayViews).toLocaleString("en-US")}
+            </div>
+            <div className="text-xs text-emerald-400 mt-1.5 inline-flex items-center gap-1.5 font-mono-num">
+              <TrendingUp className="w-3.5 h-3.5 shrink-0" />
+              {lt && lt.viewsPerMin > 0
+                ? `+${lt.viewsPerMin}/min · ${fmtCompact(pulse.totalLiveViews48h)} (48h)`
+                : `${fmtCompact(pulse.totalLiveViews48h)} latest 48h views`}
             </div>
           </div>
         </div>
@@ -190,11 +220,33 @@ export default function LivePulsePage() {
 
       <section className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className="studio-card p-5 lg:col-span-2">
-          <div className="flex items-center justify-between mb-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
             <h2 className="font-display font-semibold text-sm">{chartTitle}</h2>
-            <span className="text-xs text-slate-400 font-mono-num">
-              Updated {new Date(pulse.syncedAt).toLocaleTimeString()}
-            </span>
+            <div className="flex items-center gap-2">
+              <div className="inline-flex rounded-lg bg-white/[0.04] p-0.5 border border-white/10 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => setChartMode("live60m")}
+                  className={`px-2.5 py-1 rounded-md transition ${
+                    chartMode === "live60m" ? "bg-[#7c6df6] text-white font-semibold" : "text-slate-400 hover:text-white"
+                  }`}
+                >
+                  Live 60m
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setChartMode("daily14d")}
+                  className={`px-2.5 py-1 rounded-md transition ${
+                    chartMode === "daily14d" ? "bg-[#7c6df6] text-white font-semibold" : "text-slate-400 hover:text-white"
+                  }`}
+                >
+                  14 Days
+                </button>
+              </div>
+              <span className="text-xs text-slate-400 font-mono-num">
+                {new Date(pulse.syncedAt).toLocaleTimeString()}
+              </span>
+            </div>
           </div>
           <div className="h-64">
             <ResponsiveContainer width="100%" height="100%">
