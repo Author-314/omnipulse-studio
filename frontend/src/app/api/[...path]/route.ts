@@ -30,16 +30,19 @@ import {
   parseIsoDuration,
   readAccountsCookie,
   readMetaTokenCookie,
-  readSchedulesCookie,
+  ACCOUNTS_COOKIE,
+  SCHEDULES_COOKIE,
   readSession,
   readTokenCookie,
   setHttpCookie,
   signToken,
   verifyToken,
   writeAccountsCookie,
-  writeSchedulesCookie,
 } from "@/lib/server/cookies";
-import { fetchInstagramAccountMetrics, refreshMetaAccounts } from "@/lib/server/meta";
+import {
+  fetchInstagramAccountMetrics,
+  refreshMetaAccounts,
+} from "@/lib/server/meta";
 import {
   getSupabaseConfig,
   loadLiveSnapshotMetrics,
@@ -56,16 +59,31 @@ import {
   type ScheduledPost,
   type SessionUser,
 } from "@/lib/server/types";
-import { buildPulse, fetchRealYouTubeChannels, queryYouTubeAnalytics } from "@/lib/server/youtube";
+import {
+  buildPulse,
+  fetchRealYouTubeChannels,
+  queryYouTubeAnalytics,
+} from "@/lib/server/youtube";
 
+import { queue, pauseJobs } from "@/lib/server/queue";
 export const runtime = "nodejs";
+export const maxDuration = 300;
 export const dynamic = "force-dynamic";
 
-async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] }> }) {
+async function handle(
+  req: NextRequest,
+  ctx: { params: Promise<{ path: string[] }> },
+) {
   const { path = [] } = await ctx.params;
   const route = `/${path.join("/")}`;
   const method = req.method.toUpperCase();
-
+  if (
+    method !== "GET" &&
+    req.headers.get("origin") &&
+    req.headers.get("origin") !== req.nextUrl.origin &&
+    req.headers.get("origin") !== getOrigin(req)
+  )
+    return NextResponse.json({ error: "Invalid origin" }, { status: 403 });
   if (method === "GET" && route === "/health") {
     const sbEnabled = Boolean(getSupabaseConfig());
     return NextResponse.json({
@@ -91,7 +109,7 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
         instagramConfigured: isInstagramConfigured(),
         redirectUri: getRedirectUri(req),
       },
-      { headers: { "Cache-Control": "no-store" } }
+      { headers: { "Cache-Control": "no-store" } },
     );
   }
 
@@ -112,7 +130,7 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
       state,
     });
     const res = NextResponse.redirect(
-      `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`
+      `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`,
     );
     setHttpCookie(res, STATE_COOKIE, state, 600, req);
     return res;
@@ -137,17 +155,20 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
     }
 
     try {
-      const tokenRes = await fetchWithTimeout("https://oauth2.googleapis.com/token", {
-        method: "POST",
-        headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({
-          code,
-          client_id: process.env.GOOGLE_CLIENT_ID || "",
-          client_secret: process.env.GOOGLE_CLIENT_SECRET || "",
-          redirect_uri: getRedirectUri(req),
-          grant_type: "authorization_code",
-        }),
-      });
+      const tokenRes = await fetchWithTimeout(
+        "https://oauth2.googleapis.com/token",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({
+            code,
+            client_id: process.env.GOOGLE_CLIENT_ID || "",
+            client_secret: process.env.GOOGLE_CLIENT_SECRET || "",
+            redirect_uri: getRedirectUri(req),
+            grant_type: "authorization_code",
+          }),
+        },
+      );
       if (!tokenRes.ok) {
         return NextResponse.redirect(`${origin}/?auth=token_exchange_failed`);
       }
@@ -163,7 +184,7 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
 
       const profileRes = await fetchWithTimeout(
         "https://www.googleapis.com/oauth2/v3/userinfo",
-        { headers: { Authorization: `Bearer ${tokenData.access_token}` } }
+        { headers: { Authorization: `Bearer ${tokenData.access_token}` } },
       );
       if (!profileRes.ok) {
         return NextResponse.redirect(`${origin}/?auth=profile_fetch_failed`);
@@ -175,7 +196,8 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
         picture?: string;
       };
 
-      const prevTokens = readTokenCookie(req);
+      const prevTokens =
+        readSession(req)?.id === profile.sub ? readTokenCookie(req) : null;
       const oauthTokens: OAuthTokens = {
         accessToken: tokenData.access_token,
         refreshToken: tokenData.refresh_token || prevTokens?.refreshToken,
@@ -184,7 +206,10 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
       };
 
       const existingAccounts = readAccountsCookie(req, profile.sub);
-      const ytResult = await fetchRealYouTubeChannels(tokenData.access_token, existingAccounts);
+      const ytResult = await fetchRealYouTubeChannels(
+        tokenData.access_token,
+        existingAccounts,
+      );
       await Promise.all(
         ytResult.accounts
           .filter((a) => a.platform === "youtube")
@@ -198,7 +223,7 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
               refreshToken: oauthTokens.refreshToken,
             });
             await recordChannelSnapshot(acc);
-          })
+          }),
       );
 
       const sessionUser: SessionUser = {
@@ -212,9 +237,25 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
       };
 
       const res = NextResponse.redirect(`${origin}/accounts?connected=youtube`);
+      if (readSession(req)?.id !== profile.sub) {
+        for (const key of [META_TOKEN_COOKIE, IG_TOKEN_COOKIE])
+          setHttpCookie(res, key, "", 0, req);
+      }
       setHttpCookie(res, STATE_COOKIE, "", 0, req);
-      setHttpCookie(res, SESSION_COOKIE, signToken(sessionUser, getSecret()), SESSION_TTL_SEC, req);
-      setHttpCookie(res, TOKEN_COOKIE, signToken(oauthTokens, getSecret()), SESSION_TTL_SEC, req);
+      setHttpCookie(
+        res,
+        SESSION_COOKIE,
+        signToken(sessionUser, getSecret()),
+        SESSION_TTL_SEC,
+        req,
+      );
+      setHttpCookie(
+        res,
+        TOKEN_COOKIE,
+        signToken(oauthTokens, getSecret()),
+        SESSION_TTL_SEC,
+        req,
+      );
       writeAccountsCookie(res, profile.sub, ytResult.accounts, req);
       return res;
     } catch {
@@ -225,15 +266,20 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
   if (method === "GET" && route === "/auth/meta") {
     const origin = getOrigin(req);
     const targetPlatform =
-      req.nextUrl.searchParams.get("platform") === "facebook" ? "facebook" : "instagram";
+      req.nextUrl.searchParams.get("platform") === "facebook"
+        ? "facebook"
+        : "instagram";
     if (!isMetaConfigured()) {
       const msg = encodeURIComponent(
-        "Meta API keys not configured yet. Add META_APP_ID and META_APP_SECRET in Vercel."
+        "Meta API keys not configured yet. Add META_APP_ID and META_APP_SECRET in Vercel.",
       );
       return NextResponse.redirect(`${origin}/accounts?error=${msg}`);
     }
     const nonce = crypto.randomBytes(16).toString("hex");
-    const signedState = signToken({ nonce, platform: targetPlatform }, getSecret());
+    const signedState = signToken(
+      { nonce, platform: targetPlatform },
+      getSecret(),
+    );
     const params =
       targetPlatform === "instagram"
         ? new URLSearchParams({
@@ -254,7 +300,7 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
             state: nonce,
           });
     const res = NextResponse.redirect(
-      `https://www.facebook.com/v21.0/dialog/oauth?${params.toString()}`
+      `https://www.facebook.com/v21.0/dialog/oauth?${params.toString()}`,
     );
     setHttpCookie(res, META_STATE_COOKIE, signedState, 600, req);
     return res;
@@ -266,19 +312,23 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
       const msg = encodeURIComponent("Meta API keys are missing on server.");
       return NextResponse.redirect(`${origin}/accounts?error=${msg}`);
     }
-    const errDesc = req.nextUrl.searchParams.get("error_description") || req.nextUrl.searchParams.get("error");
+    const errDesc =
+      req.nextUrl.searchParams.get("error_description") ||
+      req.nextUrl.searchParams.get("error");
     if (errDesc) {
-      return NextResponse.redirect(`${origin}/accounts?error=${encodeURIComponent(errDesc)}`);
+      return NextResponse.redirect(
+        `${origin}/accounts?error=${encodeURIComponent(errDesc)}`,
+      );
     }
     const code = req.nextUrl.searchParams.get("code") || "";
     const state = req.nextUrl.searchParams.get("state") || "";
-    const savedState = verifyToken<{ nonce: string; platform: "instagram" | "facebook" }>(
-      req.cookies.get(META_STATE_COOKIE)?.value,
-      getSecret()
-    );
+    const savedState = verifyToken<{
+      nonce: string;
+      platform: "instagram" | "facebook";
+    }>(req.cookies.get(META_STATE_COOKIE)?.value, getSecret());
     if (!code || !savedState || savedState.nonce !== state) {
       return NextResponse.redirect(
-        `${origin}/accounts?error=${encodeURIComponent("Invalid Meta OAuth state. Please try again.")}`
+        `${origin}/accounts?error=${encodeURIComponent("Invalid Meta OAuth state. Please try again.")}`,
       );
     }
 
@@ -290,19 +340,24 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
         code,
       });
       const shortRes = await fetchWithTimeout(
-        `https://graph.facebook.com/v21.0/oauth/access_token?${tokenParams.toString()}`
+        `https://graph.facebook.com/v21.0/oauth/access_token?${tokenParams.toString()}`,
       );
       if (!shortRes.ok) {
-        const errBody = (await shortRes.json().catch(() => ({}))) as { error?: { message?: string } };
+        const errBody = (await shortRes.json().catch(() => ({}))) as {
+          error?: { message?: string };
+        };
         const detail = errBody?.error?.message || `HTTP ${shortRes.status}`;
         return NextResponse.redirect(
-          `${origin}/accounts?error=${encodeURIComponent(`Meta token exchange failed: ${detail}`)}`
+          `${origin}/accounts?error=${encodeURIComponent(`Meta token exchange failed: ${detail}`)}`,
         );
       }
-      const shortData = (await shortRes.json()) as { access_token?: string; expires_in?: number };
+      const shortData = (await shortRes.json()) as {
+        access_token?: string;
+        expires_in?: number;
+      };
       if (!shortData.access_token) {
         return NextResponse.redirect(
-          `${origin}/accounts?error=${encodeURIComponent("Meta did not return an access token.")}`
+          `${origin}/accounts?error=${encodeURIComponent("Meta did not return an access token.")}`,
         );
       }
 
@@ -315,10 +370,13 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
         fb_exchange_token: shortData.access_token,
       });
       const longRes = await fetchWithTimeout(
-        `https://graph.facebook.com/v21.0/oauth/access_token?${longParams.toString()}`
+        `https://graph.facebook.com/v21.0/oauth/access_token?${longParams.toString()}`,
       );
       if (longRes.ok) {
-        const longData = (await longRes.json()) as { access_token?: string; expires_in?: number };
+        const longData = (await longRes.json()) as {
+          access_token?: string;
+          expires_in?: number;
+        };
         if (longData.access_token) {
           accessToken = longData.access_token;
           expiresIn = longData.expires_in || 60 * 60 * 24 * 60;
@@ -326,7 +384,7 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
       }
 
       const meRes = await fetchWithTimeout(
-        `https://graph.facebook.com/v21.0/me?fields=id,name,email,picture&access_token=${encodeURIComponent(accessToken)}`
+        `https://graph.facebook.com/v21.0/me?fields=id,name,email,picture&access_token=${encodeURIComponent(accessToken)}`,
       );
       const meData = meRes.ok
         ? ((await meRes.json()) as {
@@ -338,19 +396,24 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
         : {};
 
       const existingSession = readSession(req);
-      const userId = existingSession?.id || `meta_${meData.id || crypto.randomBytes(6).toString("hex")}`;
+      const userId =
+        existingSession?.id ||
+        `meta_${meData.id || crypto.randomBytes(6).toString("hex")}`;
       const mergedAccounts = [...readAccountsCookie(req, userId)];
       const nowIso = new Date().toISOString();
       let importedCount = 0;
       let unifiedIgErr = "";
 
       if (savedState.platform === "instagram") {
-        const igFields = "id,username,name,profile_picture_url,followers_count,media_count";
+        const igFields =
+          "id,username,name,profile_picture_url,followers_count,media_count";
         const assignedRes = await fetchWithTimeout(
-          `https://graph.facebook.com/v21.0/me/assigned_instagram_accounts?fields=${encodeURIComponent(igFields)}&limit=50&access_token=${encodeURIComponent(accessToken)}`
+          `https://graph.facebook.com/v21.0/me/assigned_instagram_accounts?fields=${encodeURIComponent(igFields)}&limit=50&access_token=${encodeURIComponent(accessToken)}`,
         );
         if (assignedRes.ok) {
-          const assignedJson = (await assignedRes.json().catch(() => ({ data: [] }))) as {
+          const assignedJson = (await assignedRes
+            .json()
+            .catch(() => ({ data: [] }))) as {
             data?: Array<{
               id: string;
               username?: string;
@@ -365,14 +428,19 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
             let ig = rawIg;
             if (!ig.username) {
               const detRes = await fetchWithTimeout(
-                `https://graph.facebook.com/v21.0/${encodeURIComponent(ig.id)}?fields=${encodeURIComponent(igFields)}&access_token=${encodeURIComponent(accessToken)}`
+                `https://graph.facebook.com/v21.0/${encodeURIComponent(ig.id)}?fields=${encodeURIComponent(igFields)}&access_token=${encodeURIComponent(accessToken)}`,
               );
               if (detRes.ok) {
-                const det = (await detRes.json().catch(() => null)) as typeof rawIg | null;
+                const det = (await detRes.json().catch(() => null)) as
+                  typeof rawIg | null;
                 if (det?.id) ig = { ...ig, ...det };
               }
             }
-            const igMetrics = await fetchInstagramAccountMetrics(ig.id, accessToken, 50);
+            const igMetrics = await fetchInstagramAccountMetrics(
+              ig.id,
+              accessToken,
+              50,
+            );
             const igAcc: ConnectedAccount = {
               id: `acc_ig_${ig.id.slice(0, 10)}`,
               platform: "instagram",
@@ -387,16 +455,25 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
               viewsLast48h: igMetrics.viewsLast48h,
               liveViewsPerMin: 0,
               engagementRatePct: igMetrics.engagementRatePct,
-              permissions: ["instagram_basic", "instagram_manage_insights", "instagram_content_publish"],
+              permissions: [
+                "instagram_basic",
+                "instagram_manage_insights",
+                "instagram_content_publish",
+              ],
               lastSyncedAt: nowIso,
             };
-            const idx = mergedAccounts.findIndex((a) => a.platform === "instagram" && a.externalId === ig.id);
-            if (idx >= 0) mergedAccounts[idx] = { ...mergedAccounts[idx], ...igAcc };
+            const idx = mergedAccounts.findIndex(
+              (a) => a.platform === "instagram" && a.externalId === ig.id,
+            );
+            if (idx >= 0)
+              mergedAccounts[idx] = { ...mergedAccounts[idx], ...igAcc };
             else mergedAccounts.unshift(igAcc);
             importedCount++;
           }
         } else {
-          const eBody = (await assignedRes.json().catch(() => ({}))) as { error?: { message?: string } };
+          const eBody = (await assignedRes.json().catch(() => ({}))) as {
+            error?: { message?: string };
+          };
           unifiedIgErr = eBody?.error?.message || `HTTP ${assignedRes.status}`;
         }
       }
@@ -408,14 +485,16 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
       const pagesRes =
         importedCount === 0
           ? await fetchWithTimeout(
-              `https://graph.facebook.com/v21.0/me/accounts?fields=${encodeURIComponent(pageFields)}&limit=50&access_token=${encodeURIComponent(accessToken)}`
+              `https://graph.facebook.com/v21.0/me/accounts?fields=${encodeURIComponent(pageFields)}&limit=50&access_token=${encodeURIComponent(accessToken)}`,
             )
           : null;
       if (pagesRes && !pagesRes.ok && savedState.platform === "facebook") {
-        const errBody = (await pagesRes.json().catch(() => ({}))) as { error?: { message?: string } };
+        const errBody = (await pagesRes.json().catch(() => ({}))) as {
+          error?: { message?: string };
+        };
         const detail = errBody?.error?.message || `HTTP ${pagesRes.status}`;
         return NextResponse.redirect(
-          `${origin}/accounts?error=${encodeURIComponent(`Meta Pages API error: ${detail}`)}`
+          `${origin}/accounts?error=${encodeURIComponent(`Meta Pages API error: ${detail}`)}`,
         );
       }
       type MetaPageItem = {
@@ -436,7 +515,9 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
       };
       const pagesData =
         pagesRes && pagesRes.ok
-          ? ((await pagesRes.json().catch(() => ({ data: [] }))) as { data?: MetaPageItem[] })
+          ? ((await pagesRes.json().catch(() => ({ data: [] }))) as {
+              data?: MetaPageItem[];
+            })
           : { data: [] };
       const pagesList: MetaPageItem[] = [...(pagesData.data || [])];
       let granularTargetIds: string[] = [];
@@ -446,19 +527,24 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
       if (importedCount === 0 && pagesList.length === 0) {
         const appToken = `${process.env.META_APP_ID || ""}|${process.env.META_APP_SECRET || ""}`;
         const dbgRes = await fetchWithTimeout(
-          `https://graph.facebook.com/v21.0/debug_token?input_token=${encodeURIComponent(accessToken)}&access_token=${encodeURIComponent(appToken)}`
+          `https://graph.facebook.com/v21.0/debug_token?input_token=${encodeURIComponent(accessToken)}&access_token=${encodeURIComponent(appToken)}`,
         );
         if (dbgRes.ok) {
           const dbgJson = (await dbgRes.json().catch(() => ({}))) as {
             data?: {
-              granular_scopes?: Array<{ scope?: string; target_ids?: string[] }>;
+              granular_scopes?: Array<{
+                scope?: string;
+                target_ids?: string[];
+              }>;
             };
           };
           const idSet = new Set<string>();
           for (const gs of dbgJson.data?.granular_scopes || []) {
             if (
               gs.scope &&
-              (gs.scope.startsWith("pages_") || gs.scope === "read_insights" || gs.scope.startsWith("instagram_"))
+              (gs.scope.startsWith("pages_") ||
+                gs.scope === "read_insights" ||
+                gs.scope.startsWith("instagram_"))
             ) {
               for (const tid of gs.target_ids || []) {
                 if (tid) idSet.add(tid);
@@ -468,13 +554,17 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
           granularTargetIds = Array.from(idSet);
           for (const pid of granularTargetIds.slice(0, 20)) {
             const pRes = await fetchWithTimeout(
-              `https://graph.facebook.com/v21.0/${encodeURIComponent(pid)}?fields=${encodeURIComponent(pageFields)}&access_token=${encodeURIComponent(accessToken)}`
+              `https://graph.facebook.com/v21.0/${encodeURIComponent(pid)}?fields=${encodeURIComponent(pageFields)}&access_token=${encodeURIComponent(accessToken)}`,
             );
             if (pRes.ok) {
-              const pObj = (await pRes.json().catch(() => null)) as MetaPageItem | null;
+              const pObj = (await pRes
+                .json()
+                .catch(() => null)) as MetaPageItem | null;
               if (pObj?.id) pagesList.push(pObj);
             } else if (!directPageErr) {
-              const eBody = (await pRes.json().catch(() => ({}))) as { error?: { message?: string } };
+              const eBody = (await pRes.json().catch(() => ({}))) as {
+                error?: { message?: string };
+              };
               directPageErr = eBody?.error?.message || `HTTP ${pRes.status}`;
             }
           }
@@ -497,18 +587,29 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
             viewsLast48h: 0,
             liveViewsPerMin: 0,
             engagementRatePct: 0,
-            permissions: ["pages_read_engagement", "pages_manage_posts", "read_insights"],
+            permissions: [
+              "pages_read_engagement",
+              "pages_manage_posts",
+              "read_insights",
+            ],
             lastSyncedAt: nowIso,
           };
-          const idx = mergedAccounts.findIndex((a) => a.platform === "facebook" && a.externalId === page.id);
-          if (idx >= 0) mergedAccounts[idx] = { ...mergedAccounts[idx], ...fbAcc };
+          const idx = mergedAccounts.findIndex(
+            (a) => a.platform === "facebook" && a.externalId === page.id,
+          );
+          if (idx >= 0)
+            mergedAccounts[idx] = { ...mergedAccounts[idx], ...fbAcc };
           else mergedAccounts.unshift(fbAcc);
           importedCount++;
         }
 
         const ig = page.instagram_business_account;
         if (savedState.platform === "instagram" && ig?.id) {
-          const igMetrics = await fetchInstagramAccountMetrics(ig.id, accessToken, 50);
+          const igMetrics = await fetchInstagramAccountMetrics(
+            ig.id,
+            accessToken,
+            50,
+          );
           const igAcc: ConnectedAccount = {
             id: `acc_ig_${ig.id.slice(0, 10)}`,
             platform: "instagram",
@@ -523,11 +624,18 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
             viewsLast48h: igMetrics.viewsLast48h,
             liveViewsPerMin: 0,
             engagementRatePct: igMetrics.engagementRatePct,
-            permissions: ["instagram_basic", "instagram_manage_insights", "instagram_content_publish"],
+            permissions: [
+              "instagram_basic",
+              "instagram_manage_insights",
+              "instagram_content_publish",
+            ],
             lastSyncedAt: nowIso,
           };
-          const idx = mergedAccounts.findIndex((a) => a.platform === "instagram" && a.externalId === ig.id);
-          if (idx >= 0) mergedAccounts[idx] = { ...mergedAccounts[idx], ...igAcc };
+          const idx = mergedAccounts.findIndex(
+            (a) => a.platform === "instagram" && a.externalId === ig.id,
+          );
+          if (idx >= 0)
+            mergedAccounts[idx] = { ...mergedAccounts[idx], ...igAcc };
           else mergedAccounts.unshift(igAcc);
           importedCount++;
         }
@@ -535,7 +643,7 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
 
       if (importedCount === 0) {
         const permRes = await fetchWithTimeout(
-          `https://graph.facebook.com/v21.0/me/permissions?access_token=${encodeURIComponent(accessToken)}`
+          `https://graph.facebook.com/v21.0/me/permissions?access_token=${encodeURIComponent(accessToken)}`,
         );
         const permJson = permRes.ok
           ? ((await permRes.json().catch(() => ({ data: [] }))) as {
@@ -546,7 +654,9 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
           .filter((p) => p.status === "granted")
           .map((p) => p.permission);
         const diag = `Granted scopes: ${granted.length ? granted.join(", ") : "none"}${
-          granularTargetIds.length ? ` · Selected IDs: ${granularTargetIds.length}` : ""
+          granularTargetIds.length
+            ? ` · Selected IDs: ${granularTargetIds.length}`
+            : ""
         }${directPageErr ? ` · Graph error: ${directPageErr}` : ""}`;
         const pageCount = pagesList.length;
         const hint =
@@ -555,10 +665,14 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
               ? `Meta returned 0 Facebook Pages. (${diag})`
               : `Found ${pageCount} Facebook Page(s) (${pagesList.map((p) => p.name || p.id).join(", ")}), but none has a linked Instagram Professional account.`
             : `Meta returned 0 Facebook Pages. (${diag})`;
-        return NextResponse.redirect(`${origin}/accounts?error=${encodeURIComponent(hint)}`);
+        return NextResponse.redirect(
+          `${origin}/accounts?error=${encodeURIComponent(hint)}`,
+        );
       }
 
-      const res = NextResponse.redirect(`${origin}/accounts?connected=${savedState.platform}`);
+      const res = NextResponse.redirect(
+        `${origin}/accounts?connected=${savedState.platform}`,
+      );
       setHttpCookie(res, META_STATE_COOKIE, "", 0, req);
       setHttpCookie(
         res,
@@ -567,12 +681,15 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
           {
             accessToken,
             expiresAt: Date.now() + expiresIn * 1000,
-            scope: savedState.platform === "facebook" ? META_FB_SCOPES : META_IG_SCOPES,
+            scope:
+              savedState.platform === "facebook"
+                ? META_FB_SCOPES
+                : META_IG_SCOPES,
           },
-          getSecret()
+          getSecret(),
         ),
         SESSION_TTL_SEC,
-        req
+        req,
       );
       if (!existingSession) {
         const metaSession: SessionUser = {
@@ -583,13 +700,19 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
           provider: "meta",
           exp: Date.now() + SESSION_TTL_SEC * 1000,
         };
-        setHttpCookie(res, SESSION_COOKIE, signToken(metaSession, getSecret()), SESSION_TTL_SEC, req);
+        setHttpCookie(
+          res,
+          SESSION_COOKIE,
+          signToken(metaSession, getSecret()),
+          SESSION_TTL_SEC,
+          req,
+        );
       }
       writeAccountsCookie(res, userId, mergedAccounts, req);
       return res;
     } catch {
       return NextResponse.redirect(
-        `${origin}/accounts?error=${encodeURIComponent("Meta OAuth failed. Please try again.")}`
+        `${origin}/accounts?error=${encodeURIComponent("Meta OAuth failed. Please try again.")}`,
       );
     }
   }
@@ -598,7 +721,7 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
     const origin = getOrigin(req);
     if (!isInstagramConfigured()) {
       const msg = encodeURIComponent(
-        "Direct Instagram login is not configured yet. Add INSTAGRAM_APP_ID and INSTAGRAM_APP_SECRET in Vercel."
+        "Direct Instagram login is not configured yet. Add INSTAGRAM_APP_ID and INSTAGRAM_APP_SECRET in Vercel.",
       );
       return NextResponse.redirect(`${origin}/accounts?error=${msg}`);
     }
@@ -612,7 +735,7 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
       state: nonce,
     });
     const res = NextResponse.redirect(
-      `https://www.instagram.com/oauth/authorize?${params.toString()}`
+      `https://www.instagram.com/oauth/authorize?${params.toString()}`,
     );
     setHttpCookie(res, IG_STATE_COOKIE, signedState, 600, req);
     return res;
@@ -621,7 +744,9 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
   if (method === "GET" && route === "/auth/instagram/callback") {
     const origin = getOrigin(req);
     if (!isInstagramConfigured()) {
-      const msg = encodeURIComponent("Instagram API keys are missing on server.");
+      const msg = encodeURIComponent(
+        "Instagram API keys are missing on server.",
+      );
       return NextResponse.redirect(`${origin}/accounts?error=${msg}`);
     }
     const errDesc =
@@ -629,18 +754,20 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
       req.nextUrl.searchParams.get("error_reason") ||
       req.nextUrl.searchParams.get("error");
     if (errDesc) {
-      return NextResponse.redirect(`${origin}/accounts?error=${encodeURIComponent(errDesc)}`);
+      return NextResponse.redirect(
+        `${origin}/accounts?error=${encodeURIComponent(errDesc)}`,
+      );
     }
     const rawCode = req.nextUrl.searchParams.get("code") || "";
     const code = rawCode.replace(/#_$/, "");
     const state = req.nextUrl.searchParams.get("state") || "";
     const savedState = verifyToken<{ nonce: string }>(
       req.cookies.get(IG_STATE_COOKIE)?.value,
-      getSecret()
+      getSecret(),
     );
     if (!code || !savedState || savedState.nonce !== state) {
       return NextResponse.redirect(
-        `${origin}/accounts?error=${encodeURIComponent("Invalid Instagram OAuth state. Please try again.")}`
+        `${origin}/accounts?error=${encodeURIComponent("Invalid Instagram OAuth state. Please try again.")}`,
       );
     }
 
@@ -652,19 +779,25 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
         redirect_uri: getInstagramRedirectUri(req),
         code,
       });
-      const shortRes = await fetchWithTimeout("https://api.instagram.com/oauth/access_token", {
-        method: "POST",
-        headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body: formBody.toString(),
-      });
+      const shortRes = await fetchWithTimeout(
+        "https://api.instagram.com/oauth/access_token",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: formBody.toString(),
+        },
+      );
       if (!shortRes.ok) {
         const errBody = (await shortRes.json().catch(() => ({}))) as {
           error_message?: string;
           error?: { message?: string };
         };
-        const detail = errBody?.error_message || errBody?.error?.message || `HTTP ${shortRes.status}`;
+        const detail =
+          errBody?.error_message ||
+          errBody?.error?.message ||
+          `HTTP ${shortRes.status}`;
         return NextResponse.redirect(
-          `${origin}/accounts?error=${encodeURIComponent(`Instagram token exchange failed: ${detail}`)}`
+          `${origin}/accounts?error=${encodeURIComponent(`Instagram token exchange failed: ${detail}`)}`,
         );
       }
       const shortJson = (await shortRes.json().catch(() => ({}))) as {
@@ -672,11 +805,14 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
         user_id?: string | number;
         data?: Array<{ access_token?: string; user_id?: string | number }>;
       };
-      const shortToken = shortJson.access_token || shortJson.data?.[0]?.access_token;
-      const scopedUserId = String(shortJson.user_id || shortJson.data?.[0]?.user_id || "");
+      const shortToken =
+        shortJson.access_token || shortJson.data?.[0]?.access_token;
+      const scopedUserId = String(
+        shortJson.user_id || shortJson.data?.[0]?.user_id || "",
+      );
       if (!shortToken) {
         return NextResponse.redirect(
-          `${origin}/accounts?error=${encodeURIComponent("Instagram did not return an access token.")}`
+          `${origin}/accounts?error=${encodeURIComponent("Instagram did not return an access token.")}`,
         );
       }
 
@@ -688,7 +824,7 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
         access_token: shortToken,
       });
       const longRes = await fetchWithTimeout(
-        `https://graph.instagram.com/access_token?${longParams.toString()}`
+        `https://graph.instagram.com/access_token?${longParams.toString()}`,
       );
       if (longRes.ok) {
         const longData = (await longRes.json().catch(() => ({}))) as {
@@ -701,15 +837,18 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
         }
       }
 
-      const igFields = "user_id,username,name,account_type,profile_picture_url,followers_count,follows_count,media_count";
+      const igFields =
+        "user_id,username,name,account_type,profile_picture_url,followers_count,follows_count,media_count";
       const meRes = await fetchWithTimeout(
-        `https://graph.instagram.com/v21.0/me?fields=${encodeURIComponent(igFields)}&access_token=${encodeURIComponent(accessToken)}`
+        `https://graph.instagram.com/v21.0/me?fields=${encodeURIComponent(igFields)}&access_token=${encodeURIComponent(accessToken)}`,
       );
       if (!meRes.ok) {
-        const errBody = (await meRes.json().catch(() => ({}))) as { error?: { message?: string } };
+        const errBody = (await meRes.json().catch(() => ({}))) as {
+          error?: { message?: string };
+        };
         const detail = errBody?.error?.message || `HTTP ${meRes.status}`;
         return NextResponse.redirect(
-          `${origin}/accounts?error=${encodeURIComponent(`Instagram profile error: ${detail}`)}`
+          `${origin}/accounts?error=${encodeURIComponent(`Instagram profile error: ${detail}`)}`,
         );
       }
       type IgProfile = {
@@ -722,12 +861,14 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
         followers_count?: number;
         media_count?: number;
       };
-      const meJson = (await meRes.json().catch(() => ({}))) as IgProfile & { data?: IgProfile[] };
+      const meJson = (await meRes.json().catch(() => ({}))) as IgProfile & {
+        data?: IgProfile[];
+      };
       const ig = meJson.data?.[0] || meJson;
       const igId = String(ig.user_id || ig.id || scopedUserId);
       if (!igId) {
         return NextResponse.redirect(
-          `${origin}/accounts?error=${encodeURIComponent("Instagram profile did not include an account ID.")}`
+          `${origin}/accounts?error=${encodeURIComponent("Instagram profile did not include an account ID.")}`,
         );
       }
 
@@ -753,11 +894,15 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
         permissions: IG_DIRECT_SCOPES.split(","),
         lastSyncedAt: nowIso,
       };
-      const idx = mergedAccounts.findIndex((a) => a.platform === "instagram" && a.externalId === igId);
+      const idx = mergedAccounts.findIndex(
+        (a) => a.platform === "instagram" && a.externalId === igId,
+      );
       if (idx >= 0) mergedAccounts[idx] = { ...mergedAccounts[idx], ...igAcc };
       else mergedAccounts.unshift(igAcc);
 
-      const res = NextResponse.redirect(`${origin}/accounts?connected=instagram`);
+      const res = NextResponse.redirect(
+        `${origin}/accounts?connected=instagram`,
+      );
       setHttpCookie(res, IG_STATE_COOKIE, "", 0, req);
       setHttpCookie(
         res,
@@ -768,10 +913,10 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
             expiresAt: Date.now() + expiresIn * 1000,
             scope: IG_DIRECT_SCOPES,
           },
-          getSecret()
+          getSecret(),
         ),
         SESSION_TTL_SEC,
-        req
+        req,
       );
       if (!existingSession) {
         const igSession: SessionUser = {
@@ -782,13 +927,19 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
           provider: "meta",
           exp: Date.now() + SESSION_TTL_SEC * 1000,
         };
-        setHttpCookie(res, SESSION_COOKIE, signToken(igSession, getSecret()), SESSION_TTL_SEC, req);
+        setHttpCookie(
+          res,
+          SESSION_COOKIE,
+          signToken(igSession, getSecret()),
+          SESSION_TTL_SEC,
+          req,
+        );
       }
       writeAccountsCookie(res, userId, mergedAccounts, req);
       return res;
     } catch {
       return NextResponse.redirect(
-        `${origin}/accounts?error=${encodeURIComponent("Instagram OAuth failed. Please try again.")}`
+        `${origin}/accounts?error=${encodeURIComponent("Instagram OAuth failed. Please try again.")}`,
       );
     }
   }
@@ -799,12 +950,27 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
     setHttpCookie(res, TOKEN_COOKIE, "", 0, req);
     setHttpCookie(res, META_TOKEN_COOKIE, "", 0, req);
     setHttpCookie(res, IG_TOKEN_COOKIE, "", 0, req);
+    for (const key of [
+      ACCOUNTS_COOKIE,
+      SCHEDULES_COOKIE,
+      STATE_COOKIE,
+      IG_STATE_COOKIE,
+      META_STATE_COOKIE,
+    ])
+      setHttpCookie(res, key, "", 0, req);
     return res;
   }
 
   const session = readSession(req);
   let accounts = session ? readAccountsCookie(req, session.id) : [];
-  let schedules = session ? readSchedulesCookie(req, session.id) : [];
+  if (
+    route === "/tickets" ||
+    route === "/media" ||
+    route === "/cron/publish" ||
+    route === "/schedules" ||
+    route.startsWith("/schedules/")
+  )
+    return queue(req, route, session, accounts);
 
   // Real historical YouTube Insights (Data API v3 + Analytics API v2)
   if (method === "GET" && route === "/youtube/insights") {
@@ -818,7 +984,8 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
     if (!token) {
       return NextResponse.json({
         connected: false,
-        notice: "Click Connect YouTube (Full Access) on the Accounts page to grant Analytics access.",
+        notice:
+          "Click Connect YouTube (Full Access) on the Accounts page to grant Analytics access.",
       });
     }
 
@@ -829,13 +996,16 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
     const chRes = await fetchWithTimeout(
       "https://www.googleapis.com/youtube/v3/channels?part=snippet,statistics,contentDetails&mine=true",
       { headers: { Authorization: `Bearer ${token}` } },
-      7000
+      7000,
     );
     if (!chRes.ok) {
-      const errJson = (await chRes.json().catch(() => ({}))) as { error?: { message?: string } };
+      const errJson = (await chRes.json().catch(() => ({}))) as {
+        error?: { message?: string };
+      };
       return NextResponse.json({
         connected: false,
-        notice: errJson?.error?.message || "Failed to load YouTube channel details.",
+        notice:
+          errJson?.error?.message || "Failed to load YouTube channel details.",
       });
     }
     const chJson = (await chRes.json()) as {
@@ -850,7 +1020,11 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
             high?: { url?: string };
           };
         };
-        statistics?: { subscriberCount?: string; viewCount?: string; videoCount?: string };
+        statistics?: {
+          subscriberCount?: string;
+          viewCount?: string;
+          videoCount?: string;
+        };
         contentDetails?: { relatedPlaylists?: { uploads?: string } };
       }>;
     };
@@ -865,134 +1039,144 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
     const uploadsId = ch.contentDetails?.relatedPlaylists?.uploads;
 
     // 2. Fetch real uploaded videos + Analytics API reports in parallel
-    const [videosRaw, dailyRep, trafficRep, geoRep, deviceRep, perVideoRep, recent7dRep] = await Promise.all([
-      (async () => {
-        if (!uploadsId) return [];
-        const plRes = await fetchWithTimeout(
-          `https://www.googleapis.com/youtube/v3/playlistItems?part=contentDetails&maxResults=50&playlistId=${encodeURIComponent(uploadsId)}`,
-          { headers: { Authorization: `Bearer ${token}` } },
-          7000
-        );
-        if (!plRes.ok) return [];
-        const plData = (await plRes.json()) as {
-          items?: Array<{ contentDetails?: { videoId?: string } }>;
-        };
-        const ids = (plData.items || [])
-          .map((i) => i.contentDetails?.videoId)
-          .filter((v): v is string => Boolean(v));
-        if (ids.length === 0) return [];
-        const vRes = await fetchWithTimeout(
-          `https://www.googleapis.com/youtube/v3/videos?part=snippet,statistics,contentDetails&id=${encodeURIComponent(ids.join(","))}`,
-          { headers: { Authorization: `Bearer ${token}` } },
-          7000
-        );
-        if (!vRes.ok) return [];
-        const vData = (await vRes.json()) as {
-          items?: Array<{
-            id: string;
-            snippet?: {
-              title?: string;
-              publishedAt?: string;
-              thumbnails?: {
-                medium?: { url?: string };
-                high?: { url?: string };
-                default?: { url?: string };
-              };
-            };
-            statistics?: { viewCount?: string; likeCount?: string; commentCount?: string };
-            contentDetails?: { duration?: string };
-          }>;
-        };
-        return (vData.items || []).map((v, i) => {
-          const dur = parseIsoDuration(v.contentDetails?.duration);
-          const views = Number(v.statistics?.viewCount || 0);
-          const likes = Number(v.statistics?.likeCount || 0);
-          const comments = Number(v.statistics?.commentCount || 0);
-          const isShort = dur.seconds > 0 && dur.seconds <= 62;
-          const thumbnailUrl =
-            v.snippet?.thumbnails?.medium?.url ||
-            v.snippet?.thumbnails?.high?.url ||
-            v.snippet?.thumbnails?.default?.url ||
-            `https://i.ytimg.com/vi/${v.id}/mqdefault.jpg`;
-          return {
-            id: v.id,
-            title: v.snippet?.title || "Untitled video",
-            format: (isShort ? "short" : "video") as "short" | "video",
-            durationLabel: dur.label,
-            publishedAt: v.snippet?.publishedAt
-              ? new Date(v.snippet.publishedAt).toLocaleDateString("en-US", {
-                  month: "short",
-                  day: "numeric",
-                  year: "numeric",
-                })
-              : "—",
-            views,
-            engagedViews: views,
-            watchHours: 0,
-            subscribersDelta: 0,
-            avgViewPct: 0,
-            likes,
-            comments,
-            permalink: `https://www.youtube.com/watch?v=${v.id}`,
-            platform: "youtube" as const,
-            thumbnailUrl,
-            thumbGradient: [PALETTE[i % PALETTE.length], "#0f172a"] as [string, string],
-            live48hBars: Array(16).fill(0),
-            live60mBars: Array(12).fill(0),
-            live48hViews: views,
-            live60mViews: 0,
+    const page = req.nextUrl.searchParams.get("page") || "";
+    let nextPage: string | undefined;
+    const [videosRaw, dailyRep, trafficRep, geoRep, deviceRep, perVideoRep] =
+      await Promise.all([
+        (async () => {
+          if (!uploadsId) return [];
+          const plRes = await fetchWithTimeout(
+            `https://www.googleapis.com/youtube/v3/playlistItems?part=contentDetails&maxResults=50&playlistId=${encodeURIComponent(uploadsId)}&pageToken=${encodeURIComponent(page)}`,
+            { headers: { Authorization: `Bearer ${token}` } },
+            7000,
+          );
+          if (!plRes.ok) throw new Error("Uploads unavailable");
+          const plData = (await plRes.json()) as {
+            nextPageToken?: string;
+            items?: Array<{ contentDetails?: { videoId?: string } }>;
           };
-        });
-      })(),
-      queryYouTubeAnalytics(token, {
-        startDate,
-        endDate,
-        dimensions: "day",
-        metrics: "views,estimatedMinutesWatched,subscribersGained,subscribersLost,likes",
-        sort: "day",
-      }),
-      queryYouTubeAnalytics(token, {
-        startDate,
-        endDate,
-        dimensions: "insightTrafficSourceType",
-        metrics: "views",
-        sort: "-views",
-      }),
-      queryYouTubeAnalytics(token, {
-        startDate,
-        endDate,
-        dimensions: "country",
-        metrics: "views",
-        sort: "-views",
-        maxResults: "8",
-      }),
-      queryYouTubeAnalytics(token, {
-        startDate,
-        endDate,
-        dimensions: "deviceType",
-        metrics: "views",
-        sort: "-views",
-      }),
-      queryYouTubeAnalytics(token, {
-        startDate,
-        endDate,
-        dimensions: "video",
-        metrics: "views,estimatedMinutesWatched,subscribersGained,averageViewPercentage",
-        sort: "-views",
-        maxResults: "50",
-      }),
-      queryYouTubeAnalytics(token, {
-        startDate: isoDateDaysAgo(14),
-        endDate: isoDateDaysAgo(0),
-        dimensions: "day",
-        metrics: "views",
-        sort: "day",
-      }),
-    ]);
+          nextPage = plData.nextPageToken;
+
+          const ids = (plData.items || [])
+            .map((i) => i.contentDetails?.videoId)
+            .filter((v): v is string => Boolean(v));
+          if (ids.length === 0) return [];
+          const vRes = await fetchWithTimeout(
+            `https://www.googleapis.com/youtube/v3/videos?part=snippet,statistics,contentDetails&id=${encodeURIComponent(ids.join(","))}`,
+            { headers: { Authorization: `Bearer ${token}` } },
+            7000,
+          );
+          if (!vRes.ok) throw new Error("Video metadata unavailable");
+          const vData = (await vRes.json()) as {
+            items?: Array<{
+              id: string;
+              snippet?: {
+                title?: string;
+                publishedAt?: string;
+                thumbnails?: {
+                  medium?: { url?: string };
+                  high?: { url?: string };
+                  default?: { url?: string };
+                };
+              };
+              statistics?: {
+                viewCount?: string;
+                likeCount?: string;
+                commentCount?: string;
+              };
+              contentDetails?: { duration?: string };
+            }>;
+          };
+          return (vData.items || []).map((v, i) => {
+            const dur = parseIsoDuration(v.contentDetails?.duration);
+            const views = Number(v.statistics?.viewCount || 0);
+            const likes = Number(v.statistics?.likeCount || 0);
+            const comments = Number(v.statistics?.commentCount || 0);
+
+            const thumbnailUrl =
+              v.snippet?.thumbnails?.medium?.url ||
+              v.snippet?.thumbnails?.high?.url ||
+              v.snippet?.thumbnails?.default?.url ||
+              `https://i.ytimg.com/vi/${v.id}/mqdefault.jpg`;
+            return {
+              id: v.id,
+              title: v.snippet?.title || "Untitled video",
+              format: "video",
+              durationLabel: dur.label,
+              publishedAt: v.snippet?.publishedAt
+                ? new Date(v.snippet.publishedAt).toLocaleDateString("en-US", {
+                    month: "short",
+                    day: "numeric",
+                    year: "numeric",
+                  })
+                : "—",
+              lifetimeViews: views,
+              views: null,
+
+              watchHours: 0,
+              subscribersDelta: 0,
+              avgViewPct: 0,
+              likes,
+              comments,
+              permalink: `https://www.youtube.com/watch?v=${v.id}`,
+              platform: "youtube" as const,
+              thumbnailUrl,
+              thumbGradient: [PALETTE[i % PALETTE.length], "#0f172a"] as [
+                string,
+                string,
+              ],
+            };
+          });
+        })(),
+        queryYouTubeAnalytics(token, {
+          startDate,
+          endDate,
+          dimensions: "day",
+          metrics:
+            "views,estimatedMinutesWatched,subscribersGained,subscribersLost,likes",
+          sort: "day",
+        }),
+        queryYouTubeAnalytics(token, {
+          startDate,
+          endDate,
+          dimensions: "insightTrafficSourceType",
+          metrics: "views",
+          sort: "-views",
+        }),
+        queryYouTubeAnalytics(token, {
+          startDate,
+          endDate,
+          dimensions: "country",
+          metrics: "views",
+          sort: "-views",
+          maxResults: "8",
+        }),
+        queryYouTubeAnalytics(token, {
+          startDate,
+          endDate,
+          dimensions: "deviceType",
+          metrics: "views",
+          sort: "-views",
+        }),
+        queryYouTubeAnalytics(token, {
+          startDate,
+          endDate,
+          dimensions: "video",
+          metrics:
+            "views,estimatedMinutesWatched,subscribersGained,averageViewPercentage",
+          sort: "-views",
+          maxResults: "50",
+        }),
+      ]);
 
     const videoStatsMap = new Map<
       string,
-      { views: number; watchHours: number; subscribersDelta: number; avgViewPct: number }
+      {
+        views: number;
+        watchHours: number;
+        subscribersDelta: number;
+        avgViewPct: number;
+      }
     >();
     for (const r of perVideoRep.rows) {
       const vid = String(r[0]);
@@ -1009,6 +1193,7 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
       if (!st) return v;
       return {
         ...v,
+        views: st.views,
         watchHours: st.watchHours,
         subscribersDelta: st.subscribersDelta,
         avgViewPct: st.avgViewPct,
@@ -1017,10 +1202,13 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
 
     const dailySeries = dailyRep.rows.map((r) => {
       const dateStr = String(r[0]);
-      const d = new Date(`${dateStr}T00:00:00Z`);
+      const d = new Date(`${dateStr}T12:00:00Z`);
       return {
         date: dateStr,
-        label: d.toLocaleDateString("en-US", { month: "short", day: "numeric" }),
+        label: d.toLocaleDateString("en-US", {
+          month: "short",
+          day: "numeric",
+        }),
         value: Number(r[1] || 0),
         watchHours: Number(r[2] || 0) / 60,
         subsNet: Number(r[3] || 0) - Number(r[4] || 0),
@@ -1030,32 +1218,14 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
 
     const totalViewsRange = dailySeries.reduce((s, p) => s + p.value, 0);
     const totalWatchHoursRange = Number(
-      dailySeries.reduce((s, p) => s + p.watchHours, 0).toFixed(1)
+      dailySeries.reduce((s, p) => s + p.watchHours, 0).toFixed(1),
     );
     const totalSubsDelta = dailySeries.reduce((s, p) => s + p.subsNet, 0);
-    const recent7dSeries = recent7dRep.rows.map((r, index) => {
-      const dateStr = String(r[0]);
-      const d = new Date(`${dateStr}T00:00:00Z`);
-      return {
-        index,
-        rangeLabel: d.toLocaleDateString("en-US", { month: "short", day: "numeric" }),
-        views: Number(r[1] || 0),
-      };
-    });
-    const realtime48hTotal =
-      recent7dSeries.length > 0
-        ? recent7dSeries.slice(-2).reduce((s, p) => s + p.views, 0)
-        : dailySeries.slice(-2).reduce((s, p) => s + p.value, 0);
-    const realtime48hBars =
-      recent7dSeries.length > 0
-        ? recent7dSeries
-        : dailySeries.slice(-14).map((p, index) => ({
-            index,
-            rangeLabel: p.label,
-            views: p.value,
-          }));
 
-    const mapSegments = (rows: (string | number)[][], labelMap?: Record<string, string>) => {
+    const mapSegments = (
+      rows: (string | number)[][],
+      labelMap?: Record<string, string>,
+    ) => {
       const sum = rows.reduce((acc, r) => acc + Number(r[1] || 0), 0);
       if (sum <= 0) return [];
       return rows.slice(0, 6).map((r, i) => {
@@ -1083,7 +1253,9 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
           : undefined,
         channel: {
           name: ch.snippet?.title || "YouTube Channel",
-          handle: ch.snippet?.customUrl || `@${(ch.snippet?.title || "channel").replace(/\s+/g, "")}`,
+          handle:
+            ch.snippet?.customUrl ||
+            `@${(ch.snippet?.title || "channel").replace(/\s+/g, "")}`,
           avatarUrl:
             ch.snippet?.thumbnails?.medium?.url ||
             ch.snippet?.thumbnails?.high?.url ||
@@ -1096,19 +1268,25 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
           views: totalViewsRange,
           watchTimeHours: totalWatchHoursRange,
           subscribersDelta: totalSubsDelta,
-          realtime48hTotal,
         },
         dailySeries,
-        realtime48hBars,
+        nextPage,
+        videoNotice: perVideoRep.error,
         videos: videosList,
         trafficSources,
         geographies,
         deviceTypes,
       },
-      { headers: { "Cache-Control": "no-store" } }
+      { headers: { "Cache-Control": "no-store" } },
     );
     if (refreshed) {
-      setHttpCookie(res, TOKEN_COOKIE, signToken(refreshed, getSecret()), SESSION_TTL_SEC, req);
+      setHttpCookie(
+        res,
+        TOKEN_COOKIE,
+        signToken(refreshed, getSecret()),
+        SESSION_TTL_SEC,
+        req,
+      );
     }
     return res;
   }
@@ -1117,11 +1295,17 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
   if (method === "GET" && route === "/youtube/video-insights") {
     const videoId = req.nextUrl.searchParams.get("videoId") || "";
     if (!session || !videoId) {
-      return NextResponse.json({ ok: false, error: "Missing session or videoId" }, { status: 400 });
+      return NextResponse.json(
+        { ok: false, error: "Missing session or videoId" },
+        { status: 400 },
+      );
     }
     const { token, refreshed } = await getValidAccessToken(req);
     if (!token) {
-      return NextResponse.json({ ok: false, error: "YouTube token unavailable" }, { status: 401 });
+      return NextResponse.json(
+        { ok: false, error: "YouTube token unavailable" },
+        { status: 401 },
+      );
     }
     const range = req.nextUrl.searchParams.get("range") || "28d";
     const { startDate, endDate } = getDateRangeBounds(range);
@@ -1130,7 +1314,8 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
         startDate,
         endDate,
         dimensions: "day",
-        metrics: "views,estimatedMinutesWatched,subscribersGained,averageViewPercentage,likes",
+        metrics:
+          "views,estimatedMinutesWatched,subscribersGained,averageViewPercentage,likes",
         filters: `video==${videoId}`,
         sort: "day",
       }),
@@ -1145,10 +1330,13 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
     ]);
     const dailySeries = dailyRep.rows.map((r) => {
       const dateStr = String(r[0]);
-      const d = new Date(`${dateStr}T00:00:00Z`);
+      const d = new Date(`${dateStr}T12:00:00Z`);
       return {
         date: dateStr,
-        label: d.toLocaleDateString("en-US", { month: "short", day: "numeric" }),
+        label: d.toLocaleDateString("en-US", {
+          month: "short",
+          day: "numeric",
+        }),
         value: Number(r[1] || 0),
         watchHours: Number((Number(r[2] || 0) / 60).toFixed(2)),
         subsNet: Number(r[3] || 0),
@@ -1173,10 +1361,16 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
         : [];
     const res = NextResponse.json(
       { ok: true, videoId, dailySeries, trafficSources, error: dailyRep.error },
-      { headers: { "Cache-Control": "no-store" } }
+      { headers: { "Cache-Control": "no-store" } },
     );
     if (refreshed) {
-      setHttpCookie(res, TOKEN_COOKIE, signToken(refreshed, getSecret()), SESSION_TTL_SEC, req);
+      setHttpCookie(
+        res,
+        TOKEN_COOKIE,
+        signToken(refreshed, getSecret()),
+        SESSION_TTL_SEC,
+        req,
+      );
     }
     return res;
   }
@@ -1186,26 +1380,35 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
     if (!session) {
       return NextResponse.json({
         connected: false,
-        notice: "Sign in and connect an Instagram or Facebook account on the Accounts page.",
+        notice:
+          "Sign in and connect an Instagram or Facebook account on the Accounts page.",
       });
     }
     const metaTok = readMetaTokenCookie(req);
     if (!metaTok?.accessToken) {
       return NextResponse.json({
         connected: false,
-        notice: "Reconnect your Instagram or Facebook account on the Accounts page to refresh Meta insights.",
+        notice:
+          "Reconnect your Instagram or Facebook account on the Accounts page to refresh Meta insights.",
       });
     }
     const accountId = req.nextUrl.searchParams.get("accountId") || "";
     const range = req.nextUrl.searchParams.get("range") || "28d";
     const { startDate, endDate } = getDateRangeBounds(range);
     const targetAcc =
-      accounts.find((a) => a.id === accountId && (a.platform === "instagram" || a.platform === "facebook")) ||
-      accounts.find((a) => a.platform === "instagram" || a.platform === "facebook");
+      accounts.find(
+        (a) =>
+          a.id === accountId &&
+          (a.platform === "instagram" || a.platform === "facebook"),
+      ) ||
+      accounts.find(
+        (a) => a.platform === "instagram" || a.platform === "facebook",
+      );
     if (!targetAcc) {
       return NextResponse.json({
         connected: false,
-        notice: "No connected Instagram or Facebook account found. Add one on the Accounts page.",
+        notice:
+          "No connected Instagram or Facebook account found. Add one on the Accounts page.",
       });
     }
 
@@ -1214,9 +1417,13 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
         fetchWithTimeout(
           `https://graph.facebook.com/v22.0/${encodeURIComponent(targetAcc.externalId)}?fields=id,username,name,profile_picture_url,followers_count,media_count&access_token=${encodeURIComponent(metaTok.accessToken)}`,
           undefined,
-          7000
+          7000,
         ),
-        fetchInstagramAccountMetrics(targetAcc.externalId, metaTok.accessToken, 50),
+        fetchInstagramAccountMetrics(
+          targetAcc.externalId,
+          metaTok.accessToken,
+          50,
+        ),
       ]);
       const prof = profRes.ok
         ? ((await profRes.json().catch(() => null)) as {
@@ -1229,7 +1436,10 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
         : null;
 
       // Build daily series by publish date across media (real views per day)
-      const dayBuckets = new Map<string, { views: number; likes: number; count: number }>();
+      const dayBuckets = new Map<
+        string,
+        { views: number; likes: number; count: number }
+      >();
       for (const m of metrics.media) {
         if (!m.timestampMs) continue;
         const iso = new Date(m.timestampMs).toISOString().slice(0, 10);
@@ -1243,10 +1453,13 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
       const dailySeries = Array.from(dayBuckets.entries())
         .sort(([a], [b]) => a.localeCompare(b))
         .map(([dateStr, agg]) => {
-          const d = new Date(`${dateStr}T00:00:00Z`);
+          const d = new Date(`${dateStr}T12:00:00Z`);
           return {
             date: dateStr,
-            label: d.toLocaleDateString("en-US", { month: "short", day: "numeric" }),
+            label: d.toLocaleDateString("en-US", {
+              month: "short",
+              day: "numeric",
+            }),
             value: agg.views,
             watchHours: 0,
             subsNet: 0,
@@ -1261,17 +1474,37 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
       }));
 
       // Format breakdown as traffic/content distribution
-      const reelsViews = metrics.media.filter((m) => m.format === "short").reduce((s, m) => s + m.views, 0);
-      const postsViews = metrics.media.filter((m) => m.format !== "short").reduce((s, m) => s + m.views, 0);
+      const reelsViews = metrics.media
+        .filter((m) => m.format === "short")
+        .reduce((s, m) => s + m.views, 0);
+      const postsViews = metrics.media
+        .filter((m) => m.format !== "short")
+        .reduce((s, m) => s + m.views, 0);
       const fmtSum = reelsViews + postsViews;
       const trafficSources =
         fmtSum > 0
           ? [
               ...(reelsViews > 0
-                ? [{ key: "REELS", label: "Instagram Reels", value: reelsViews, pct: Number(((reelsViews / fmtSum) * 100).toFixed(1)), color: PALETTE[0] }]
+                ? [
+                    {
+                      key: "REELS",
+                      label: "Instagram Reels",
+                      value: reelsViews,
+                      pct: Number(((reelsViews / fmtSum) * 100).toFixed(1)),
+                      color: PALETTE[0],
+                    },
+                  ]
                 : []),
               ...(postsViews > 0
-                ? [{ key: "POSTS", label: "Feed Posts & Carousels", value: postsViews, pct: Number(((postsViews / fmtSum) * 100).toFixed(1)), color: PALETTE[1] }]
+                ? [
+                    {
+                      key: "POSTS",
+                      label: "Feed Posts & Carousels",
+                      value: postsViews,
+                      pct: Number(((postsViews / fmtSum) * 100).toFixed(1)),
+                      color: PALETTE[1],
+                    },
+                  ]
                 : []),
             ]
           : [];
@@ -1289,7 +1522,9 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
             name: prof?.name || prof?.username || targetAcc.displayName,
             handle: prof?.username ? `@${prof.username}` : targetAcc.handle,
             avatarUrl: prof?.profile_picture_url || targetAcc.avatarUrl,
-            totalSubscribers: Number(prof?.followers_count ?? targetAcc.followers ?? 0),
+            totalSubscribers: Number(
+              prof?.followers_count ?? targetAcc.followers ?? 0,
+            ),
             totalViews: metrics.totalViews,
             videoCount: Number(prof?.media_count ?? metrics.mediaCount ?? 0),
           },
@@ -1306,7 +1541,7 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
           geographies: [],
           deviceTypes: [],
         },
-        { headers: { "Cache-Control": "no-store" } }
+        { headers: { "Cache-Control": "no-store" } },
       );
     }
 
@@ -1314,7 +1549,7 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
     const vidRes = await fetchWithTimeout(
       `https://graph.facebook.com/v21.0/${encodeURIComponent(targetAcc.externalId)}/videos?fields=id,title,description,length,created_time,permalink_url,views,picture,likes.summary(true),comments.summary(true)&limit=50&access_token=${encodeURIComponent(metaTok.accessToken)}`,
       undefined,
-      8000
+      8000,
     );
     const vidJson = vidRes.ok
       ? ((await vidRes.json().catch(() => ({ data: [] }))) as {
@@ -1341,11 +1576,19 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
       const comments = Number(v.comments?.summary?.total_count || 0);
       return {
         id: v.id,
-        title: v.title || (v.description || "").slice(0, 80) || `Facebook Video ${i + 1}`,
-        format: (secs > 0 && secs <= 62 ? "short" : "video") as "short" | "video",
-        durationLabel: secs > 0 ? `${m}:${String(s).padStart(2, "0")}` : "Video",
+        title:
+          v.title ||
+          (v.description || "").slice(0, 80) ||
+          `Facebook Video ${i + 1}`,
+        format: "video",
+        durationLabel:
+          secs > 0 ? `${m}:${String(s).padStart(2, "0")}` : "Video",
         publishedAt: v.created_time
-          ? new Date(v.created_time).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })
+          ? new Date(v.created_time).toLocaleDateString("en-US", {
+              month: "short",
+              day: "numeric",
+              year: "numeric",
+            })
           : "—",
         views,
         engagedViews: views,
@@ -1354,13 +1597,18 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
         avgViewPct: 0,
         likes,
         comments,
-        permalink: v.permalink_url ? `https://www.facebook.com${v.permalink_url}` : undefined,
+        permalink: v.permalink_url
+          ? `https://www.facebook.com${v.permalink_url}`
+          : undefined,
         platform: "facebook" as const,
         thumbnailUrl: v.picture,
-        thumbGradient: [PALETTE[i % PALETTE.length], "#0f172a"] as [string, string],
+        thumbGradient: [PALETTE[i % PALETTE.length], "#0f172a"] as [
+          string,
+          string,
+        ],
         live48hBars: Array(16).fill(0),
         live60mBars: Array(12).fill(0),
-        live48hViews: views,
+        live48hViews: null,
         live60mViews: 0,
       };
     });
@@ -1369,7 +1617,9 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
       {
         connected: true,
         platform: "facebook",
-        notice: !vidRes.ok ? "Facebook Page video insights require Page access token permissions." : undefined,
+        notice: !vidRes.ok
+          ? "Facebook Page video insights require Page access token permissions."
+          : undefined,
         channel: {
           name: targetAcc.displayName,
           handle: targetAcc.handle,
@@ -1391,25 +1641,29 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
         geographies: [],
         deviceTypes: [],
       },
-      { headers: { "Cache-Control": "no-store" } }
+      { headers: { "Cache-Control": "no-store" } },
     );
   }
 
   if (method === "GET" && route === "/cron/snapshot") {
     const secret = process.env.CRON_SECRET;
-    if (secret) {
-      const auth = req.headers.get("authorization") || "";
-      const qsSecret = req.nextUrl.searchParams.get("secret") || "";
-      if (auth !== `Bearer ${secret}` && qsSecret !== secret) {
-        return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-      }
-    }
+    if (!secret || req.headers.get("authorization") !== "Bearer " + secret)
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
     if (!getSupabaseConfig()) {
-      return NextResponse.json({ ok: false, error: "Supabase not configured" }, { status: 500 });
+      return NextResponse.json(
+        { ok: false, error: "Supabase not configured" },
+        { status: 500 },
+      );
     }
-    const chRes = await sbFetch("tracked_channels?select=channel_id,title,handle,avatar_url,refresh_token&limit=50");
+    const chRes = await sbFetch(
+      "tracked_channels?select=channel_id,title,handle,avatar_url,refresh_token&limit=50",
+    );
     if (!chRes?.ok) {
-      return NextResponse.json({ ok: false, error: "Failed to read tracked_channels" }, { status: 500 });
+      return NextResponse.json(
+        { ok: false, error: "Failed to read tracked_channels" },
+        { status: 500 },
+      );
     }
     const tracked = (await chRes.json().catch(() => [])) as Array<{
       channel_id: string;
@@ -1425,7 +1679,11 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
       try {
         // Numeric channel_id = Instagram Business/Creator ID; refresh_token holds Meta access token
         if (/^\d+$/.test(row.channel_id)) {
-          const metrics = await fetchInstagramAccountMetrics(row.channel_id, row.refresh_token, 50);
+          const metrics = await fetchInstagramAccountMetrics(
+            row.channel_id,
+            row.refresh_token,
+            50,
+          );
           if (metrics.error && metrics.totalViews === 0) continue;
           const wrote = await recordChannelSnapshot({
             id: `cron_${row.channel_id}`,
@@ -1458,7 +1716,7 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
               grant_type: "refresh_token",
             }).toString(),
           },
-          6000
+          6000,
         );
         if (!tokRes.ok) continue;
         const tok = (await tokRes.json()) as { access_token?: string };
@@ -1466,11 +1724,17 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
         const ytRes = await fetchWithTimeout(
           `https://www.googleapis.com/youtube/v3/channels?part=statistics&id=${encodeURIComponent(row.channel_id)}`,
           { headers: { Authorization: `Bearer ${tok.access_token}` } },
-          6000
+          6000,
         );
         if (!ytRes.ok) continue;
         const ytJson = (await ytRes.json()) as {
-          items?: Array<{ statistics?: { viewCount?: string; subscriberCount?: string; videoCount?: string } }>;
+          items?: Array<{
+            statistics?: {
+              viewCount?: string;
+              subscriberCount?: string;
+              videoCount?: string;
+            };
+          }>;
         };
         const st = ytJson.items?.[0]?.statistics;
         if (!st) continue;
@@ -1495,16 +1759,30 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
       }
     }
     return NextResponse.json(
-      { ok: true, tracked: tracked.length, updated, at: new Date().toISOString() },
-      { headers: { "Cache-Control": "no-store" } }
+      {
+        ok: true,
+        tracked: tracked.length,
+        updated,
+        at: new Date().toISOString(),
+      },
+      { headers: { "Cache-Control": "no-store" } },
     );
   }
 
-  if ((method === "GET" && route === "/live/pulse") || (method === "POST" && route === "/live/sync")) {
+  if (
+    (method === "GET" && route === "/live/pulse") ||
+    (method === "POST" && route === "/live/sync")
+  ) {
     const accountId = req.nextUrl.searchParams.get("accountId") || "all";
     let youtubeSyncError: string | undefined;
     let refreshedTokens: OAuthTokens | undefined;
-    let dailyVelocity: Array<{ label: string; youtube: number; instagram: number; facebook: number; total: number }> = [];
+    let dailyVelocity: Array<{
+      label: string;
+      youtube: number;
+      instagram: number;
+      facebook: number;
+      total: number;
+    }> = [];
     let realSources: Array<{
       key: string;
       label: string;
@@ -1544,7 +1822,10 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
           const d = new Date(`${String(r[0])}T00:00:00Z`);
           const v = Number(r[1] || 0);
           return {
-            label: d.toLocaleDateString("en-US", { month: "short", day: "numeric" }),
+            label: d.toLocaleDateString("en-US", {
+              month: "short",
+              day: "numeric",
+            }),
             youtube: v,
             instagram: 0,
             facebook: 0,
@@ -1552,7 +1833,10 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
           };
         });
 
-        const srcSum = srcRep.rows.reduce((acc, r) => acc + Number(r[1] || 0), 0);
+        const srcSum = srcRep.rows.reduce(
+          (acc, r) => acc + Number(r[1] || 0),
+          0,
+        );
         if (srcSum > 0) {
           realSources = srcRep.rows.slice(0, 8).map((r, i) => {
             const key = String(r[0]);
@@ -1578,7 +1862,10 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
       if (metaRef.error && !youtubeSyncError) youtubeSyncError = metaRef.error;
     }
     const trackedAccounts = accounts.filter(
-      (a) => (a.platform === "youtube" || a.platform === "instagram") && a.externalId
+      (a) =>
+        (a.platform === "youtube" || a.platform === "instagram") &&
+        a.status === "live" &&
+        a.externalId,
     );
     if (session && trackedAccounts.length > 0) {
       const tokCookie = readTokenCookie(req);
@@ -1586,7 +1873,9 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
       await Promise.all(
         trackedAccounts.map(async (acc) => {
           const refreshToken =
-            acc.platform === "youtube" ? tokCookie?.refreshToken : metaTok?.accessToken;
+            acc.platform === "youtube"
+              ? tokCookie?.refreshToken
+              : metaTok?.accessToken;
           if (refreshToken) {
             await upsertTrackedChannel({
               channelId: acc.externalId,
@@ -1598,36 +1887,60 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
             });
           }
           await recordChannelSnapshot(acc);
-        })
+        }),
       );
+    }
+    if (
+      accountId !== "all" &&
+      !accounts.some((a) => a.id === accountId && a.platform === "youtube")
+    ) {
+      dailyVelocity = [];
+      realSources = [];
     }
     const targetAccounts =
       accountId && accountId !== "all"
         ? trackedAccounts.filter((a) => a.id === accountId)
         : trackedAccounts;
     const liveTracking = await loadLiveSnapshotMetrics(
-      targetAccounts.map((a) => ({ externalId: a.externalId, platform: a.platform }))
+      targetAccounts.map((a) => ({
+        externalId: a.externalId,
+        platform: a.platform,
+      })),
     );
     if (liveTracking.perChannel) {
       accounts = accounts.map((a) => {
         const ch = liveTracking.perChannel?.[a.externalId];
-        if (!ch) return a;
+        if (!ch) return { ...a, liveViewsPerMin: 0, viewsLast48h: 0 };
         return {
           ...a,
-          liveViewsPerMin: ch.viewsPerMin > 0 ? ch.viewsPerMin : a.liveViewsPerMin,
-          viewsLast48h:
-            a.platform === "instagram" && ch.views48h > 0 ? ch.views48h : a.viewsLast48h,
+          liveViewsPerMin: ch.viewsPerMin,
+          viewsLast48h: ch.views48h,
         };
       });
     }
 
     const res = NextResponse.json(
-      { ...buildPulse(accounts, accountId, dailyVelocity, realSources, liveTracking), youtubeSyncError },
-      { headers: { "Cache-Control": "no-store" } }
+      {
+        ...buildPulse(
+          accounts,
+          accountId,
+          dailyVelocity,
+          realSources,
+          liveTracking,
+        ),
+        youtubeSyncError,
+      },
+      { headers: { "Cache-Control": "no-store" } },
     );
     if (session) writeAccountsCookie(res, session.id, accounts, req);
     if (refreshedTokens) {
-      setHttpCookie(res, TOKEN_COOKIE, signToken(refreshedTokens, getSecret()), SESSION_TTL_SEC, req);
+      setHttpCookie(
+        res,
+        TOKEN_COOKIE,
+        signToken(refreshedTokens, getSecret()),
+        SESSION_TTL_SEC,
+        req,
+      );
     }
     return res;
   }
@@ -1649,56 +1962,37 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
     }
     const res = NextResponse.json(
       { accounts, youtubeSyncError },
-      { headers: { "Cache-Control": "no-store" } }
+      { headers: { "Cache-Control": "no-store" } },
     );
     if (session) writeAccountsCookie(res, session.id, accounts, req);
     if (refreshedTokens) {
-      setHttpCookie(res, TOKEN_COOKIE, signToken(refreshedTokens, getSecret()), SESSION_TTL_SEC, req);
-    }
-    return res;
-  }
-
-  if (method === "POST" && route === "/accounts") {
-    if (!session) {
-      return NextResponse.json({ error: "Please sign in with Google first" }, { status: 401 });
-    }
-    const body = (await req.json().catch(() => ({}))) as Partial<ConnectedAccount>;
-    if (!body.platform || !body.handle || !body.displayName) {
-      return NextResponse.json(
-        { error: "platform, handle, and displayName are required" },
-        { status: 400 }
+      setHttpCookie(
+        res,
+        TOKEN_COOKIE,
+        signToken(refreshedTokens, getSecret()),
+        SESSION_TTL_SEC,
+        req,
       );
     }
-    const created: ConnectedAccount = {
-      id: `acc_${crypto.randomBytes(4).toString("hex")}`,
-      platform: body.platform,
-      handle: body.handle,
-      displayName: body.displayName,
-      externalId: body.externalId || `EXT_${Date.now()}`,
-      status: "live",
-      followers: Math.max(0, Number(body.followers) || 0),
-      totalViews: Math.max(0, Number(body.totalViews) || 0),
-      videoCount: Math.max(0, Number(body.videoCount) || 0),
-      viewsLast48h: Math.max(0, Number(body.viewsLast48h) || 0),
-      liveViewsPerMin: 0,
-      engagementRatePct: 0,
-      lastSyncedAt: new Date().toISOString(),
-    };
-    accounts = [...accounts, created];
-    const res = NextResponse.json({ account: created }, { status: 201 });
-    writeAccountsCookie(res, session.id, accounts, req);
     return res;
   }
 
   if (method === "PATCH" && route.startsWith("/accounts/")) {
-    if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    if (!session)
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     const id = route.slice("/accounts/".length);
     const acc = accounts.find((a) => a.id === id);
-    if (!acc) return NextResponse.json({ error: "Account not found" }, { status: 404 });
-    const body = (await req.json().catch(() => ({}))) as Partial<ConnectedAccount>;
-    if (body.displayName) acc.displayName = body.displayName;
-    if (body.handle) acc.handle = body.handle;
-    if (body.externalId) acc.externalId = body.externalId;
+    if (!acc)
+      return NextResponse.json({ error: "Account not found" }, { status: 404 });
+    const body = (await req
+      .json()
+      .catch(() => ({}))) as Partial<ConnectedAccount>;
+    if (body.status === "paused" && !(await pauseJobs(session.id, id)))
+      return NextResponse.json(
+        { error: "Queue busy or unavailable. Try again." },
+        { status: 409 },
+      );
+
     if (body.status === "paused" || body.status === "live") {
       acc.status = body.status;
     }
@@ -1708,47 +2002,78 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
   }
 
   if (method === "DELETE" && route.startsWith("/accounts/")) {
-    if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    if (!session)
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     const id = route.slice("/accounts/".length);
     const nextAccounts = accounts.filter((a) => a.id !== id);
     if (nextAccounts.length === accounts.length) {
       return NextResponse.json({ error: "Account not found" }, { status: 404 });
     }
-    const nextSchedules = schedules.map((s) => ({
-      ...s,
-      accountIds: s.accountIds.filter((aid) => aid !== id),
-    }));
+    const acc = accounts.find((a) => a.id === id)!;
+    if (!(await pauseJobs(session.id, id, true)))
+      return NextResponse.json(
+        { error: "Queue busy or unavailable. Try again." },
+        { status: 409 },
+      );
+    const removed = await sbFetch(
+      "tracked_channels?user_id=eq." +
+        encodeURIComponent(session.id) +
+        "&channel_id=eq." +
+        encodeURIComponent(acc.externalId),
+      { method: "DELETE" },
+    );
+    if (getSupabaseConfig() && !removed?.ok)
+      return NextResponse.json(
+        { error: "Unable to remove tracking." },
+        { status: 503 },
+      );
     const res = new NextResponse(null, { status: 204 });
+    if (acc.platform === "youtube")
+      setHttpCookie(res, TOKEN_COOKIE, "", 0, req);
+    else if (!nextAccounts.some((a) => a.platform !== "youtube"))
+      setHttpCookie(res, META_TOKEN_COOKIE, "", 0, req);
     writeAccountsCookie(res, session.id, nextAccounts, req);
-    writeSchedulesCookie(res, session.id, nextSchedules, req);
+
     return res;
   }
 
   // Real YouTube Channel Video Management (List, Edit, Delete)
   if (method === "GET" && route === "/youtube/videos") {
-    if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    if (!session)
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     const { token } = await getValidAccessToken(req);
-    if (!token) return NextResponse.json({ error: "YouTube OAuth token missing. Reconnect Google." }, { status: 401 });
+    if (!token)
+      return NextResponse.json(
+        { error: "YouTube OAuth token missing. Reconnect Google." },
+        { status: 401 },
+      );
 
     const chRes = await fetchWithTimeout(
       "https://www.googleapis.com/youtube/v3/channels?part=contentDetails&mine=true",
-      { headers: { Authorization: `Bearer ${token}` } }
+      { headers: { Authorization: `Bearer ${token}` } },
     );
     if (!chRes.ok) {
-      return NextResponse.json({ error: "Failed to read YouTube channel details" }, { status: chRes.status });
+      return NextResponse.json(
+        { error: "Failed to read YouTube channel details" },
+        { status: chRes.status },
+      );
     }
     const chData = (await chRes.json()) as {
-      items?: Array<{ contentDetails?: { relatedPlaylists?: { uploads?: string } } }>;
+      items?: Array<{
+        contentDetails?: { relatedPlaylists?: { uploads?: string } };
+      }>;
     };
-    const uploadsId = chData.items?.[0]?.contentDetails?.relatedPlaylists?.uploads;
+    const uploadsId =
+      chData.items?.[0]?.contentDetails?.relatedPlaylists?.uploads;
     if (!uploadsId) return NextResponse.json({ videos: [] });
 
     const plRes = await fetchWithTimeout(
-      `https://www.googleapis.com/youtube/v3/playlistItems?part=contentDetails&maxResults=25&playlistId=${encodeURIComponent(uploadsId)}`,
-      { headers: { Authorization: `Bearer ${token}` } }
+      `https://www.googleapis.com/youtube/v3/playlistItems?part=contentDetails&maxResults=50&playlistId=${encodeURIComponent(uploadsId)}&pageToken=${encodeURIComponent(req.nextUrl.searchParams.get("page") || "")}`,
+      { headers: { Authorization: `Bearer ${token}` } },
     );
     if (!plRes.ok) return NextResponse.json({ videos: [] });
     const plData = (await plRes.json()) as {
+      nextPageToken?: string;
       items?: Array<{ contentDetails?: { videoId?: string } }>;
     };
     const ids = (plData.items || [])
@@ -1758,17 +2083,25 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
 
     const vidRes = await fetchWithTimeout(
       `https://www.googleapis.com/youtube/v3/videos?part=snippet,statistics,status,contentDetails&id=${encodeURIComponent(ids.join(","))}`,
-      { headers: { Authorization: `Bearer ${token}` } }
+      { headers: { Authorization: `Bearer ${token}` } },
     );
     if (!vidRes.ok) return NextResponse.json({ videos: [] });
     const vidData = await vidRes.json();
-    return NextResponse.json({ videos: vidData.items || [] });
+    return NextResponse.json({
+      videos: vidData.items || [],
+      nextPage: plData.nextPageToken,
+    });
   }
 
   if (method === "PATCH" && route.startsWith("/youtube/videos/")) {
-    if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    if (!session)
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     const { token } = await getValidAccessToken(req);
-    if (!token) return NextResponse.json({ error: "YouTube OAuth token missing. Reconnect Google." }, { status: 401 });
+    if (!token)
+      return NextResponse.json(
+        { error: "YouTube OAuth token missing. Reconnect Google." },
+        { status: 401 },
+      );
     const videoId = route.slice("/youtube/videos/".length);
     const body = (await req.json().catch(() => ({}))) as {
       title?: string;
@@ -1780,13 +2113,31 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
 
     const payload: Record<string, unknown> = { id: videoId };
     const parts: string[] = [];
-    if (body.title !== undefined || body.description !== undefined || body.tags !== undefined) {
+    if (
+      body.title !== undefined ||
+      body.description !== undefined ||
+      body.tags !== undefined ||
+      body.categoryId !== undefined
+    ) {
+      const prior = await fetchWithTimeout(
+        "https://www.googleapis.com/youtube/v3/videos?part=snippet&id=" +
+          encodeURIComponent(videoId),
+        { headers: { Authorization: "Bearer " + token } },
+      );
+      const snippet = prior.ok
+        ? (await prior.json()).items?.[0]?.snippet
+        : null;
+      if (!snippet)
+        return NextResponse.json(
+          { error: "Original metadata unavailable" },
+          { status: 409 },
+        );
       parts.push("snippet");
       payload.snippet = {
-        title: body.title,
-        description: body.description ?? "",
-        tags: body.tags,
-        categoryId: body.categoryId || "22",
+        title: body.title ?? snippet.title,
+        description: body.description ?? snippet.description,
+        tags: body.tags ?? snippet.tags,
+        categoryId: body.categoryId || snippet.categoryId,
       };
     }
     if (body.privacyStatus) {
@@ -1806,22 +2157,27 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
           "Content-Type": "application/json",
         },
         body: JSON.stringify(payload),
-      }
+      },
     );
     const data = await ytRes.json().catch(() => ({}));
     if (!ytRes.ok) {
       return NextResponse.json(
         { error: data?.error?.message || "Failed to update YouTube video" },
-        { status: ytRes.status }
+        { status: ytRes.status },
       );
     }
     return NextResponse.json({ video: data });
   }
 
   if (method === "DELETE" && route.startsWith("/youtube/videos/")) {
-    if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    if (!session)
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     const { token } = await getValidAccessToken(req);
-    if (!token) return NextResponse.json({ error: "YouTube OAuth token missing. Reconnect Google." }, { status: 401 });
+    if (!token)
+      return NextResponse.json(
+        { error: "YouTube OAuth token missing. Reconnect Google." },
+        { status: 401 },
+      );
     const videoId = route.slice("/youtube/videos/".length);
 
     const ytRes = await fetchWithTimeout(
@@ -1829,105 +2185,22 @@ async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] 
       {
         method: "DELETE",
         headers: { Authorization: `Bearer ${token}` },
-      }
+      },
     );
     if (!ytRes.ok) {
       const data = await ytRes.json().catch(() => ({}));
       return NextResponse.json(
         { error: data?.error?.message || "Failed to delete YouTube video" },
-        { status: ytRes.status }
+        { status: ytRes.status },
       );
     }
     return new NextResponse(null, { status: 204 });
   }
 
-  if (method === "GET" && route === "/schedules") {
-    return NextResponse.json({ schedules }, { headers: { "Cache-Control": "no-store" } });
-  }
-
-  if (method === "POST" && route === "/schedules") {
-    if (!session) {
-      return NextResponse.json({ error: "Please sign in with Google first" }, { status: 401 });
-    }
-    const body = (await req.json().catch(() => ({}))) as Partial<ScheduledPost> & {
-      scheduledFor?: string;
-    };
-    const scheduledAt = body.scheduledAt || body.scheduledFor;
-    if (!body.title || !scheduledAt) {
-      return NextResponse.json(
-        { error: "title and scheduledAt are required" },
-        { status: 400 }
-      );
-    }
-    const accountIds = Array.isArray(body.accountIds) ? body.accountIds : [];
-    const matched = accountIds
-      .map((id) => accounts.find((a) => a.id === id))
-      .filter((a): a is ConnectedAccount => Boolean(a));
-    const platforms =
-      matched.length > 0
-        ? Array.from(new Set(matched.map((a) => a.platform)))
-        : (["youtube"] as Platform[]);
-    const created: ScheduledPost = {
-      id: `sch_${crypto.randomBytes(4).toString("hex")}`,
-      title: body.title,
-      caption: body.caption || "",
-      hashtags: body.hashtags || "",
-      format: body.format || "short",
-      mediaUrl: body.mediaUrl || "",
-      accountIds: matched.length > 0 ? matched.map((a) => a.id) : accountIds,
-      platforms,
-      scheduledAt,
-      timezone: body.timezone || "Asia/Kolkata",
-      status: "scheduled",
-      createdAt: new Date().toISOString(),
-    };
-    schedules = [created, ...schedules];
-    const res = NextResponse.json({ schedule: created }, { status: 201 });
-    writeSchedulesCookie(res, session.id, schedules, req);
-    return res;
-  }
-
-  if (method === "POST" && route.startsWith("/schedules/") && route.endsWith("/publish")) {
-    if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    const id = route.slice("/schedules/".length, -"/publish".length);
-    const sch = schedules.find((s) => s.id === id);
-    if (!sch) return NextResponse.json({ error: "Scheduled item not found" }, { status: 404 });
-    sch.status = "published";
-    sch.publishedAt = new Date().toISOString();
-    const res = NextResponse.json({ schedule: sch });
-    writeSchedulesCookie(res, session.id, schedules, req);
-    return res;
-  }
-
-  if (method === "PATCH" && route.startsWith("/schedules/")) {
-    if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    const id = route.slice("/schedules/".length);
-    const sch = schedules.find((s) => s.id === id);
-    if (!sch) return NextResponse.json({ error: "Scheduled item not found" }, { status: 404 });
-    const body = (await req.json().catch(() => ({}))) as Partial<ScheduledPost>;
-    if (body.title) sch.title = body.title;
-    if (body.caption !== undefined) sch.caption = body.caption;
-    if (body.hashtags !== undefined) sch.hashtags = body.hashtags;
-    if (body.scheduledAt) sch.scheduledAt = body.scheduledAt;
-    if (body.status) sch.status = body.status;
-    const res = NextResponse.json({ schedule: sch });
-    writeSchedulesCookie(res, session.id, schedules, req);
-    return res;
-  }
-
-  if (method === "DELETE" && route.startsWith("/schedules/")) {
-    if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    const id = route.slice("/schedules/".length);
-    const nextSchedules = schedules.filter((s) => s.id !== id);
-    if (nextSchedules.length === schedules.length) {
-      return NextResponse.json({ error: "Scheduled item not found" }, { status: 404 });
-    }
-    const res = new NextResponse(null, { status: 204 });
-    writeSchedulesCookie(res, session.id, nextSchedules, req);
-    return res;
-  }
-
-  return NextResponse.json({ error: `Route not found: ${method} /api${route}` }, { status: 404 });
+  return NextResponse.json(
+    { error: `Route not found: ${method} /api${route}` },
+    { status: 404 },
+  );
 }
 
 export const GET = handle;

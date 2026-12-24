@@ -16,7 +16,13 @@ import {
   X,
   Youtube,
 } from "lucide-react";
-import { API_BASE, PLATFORM_META, apiFetch, fmtCompact, type Platform } from "@/lib/api";
+import {
+  API_BASE,
+  PLATFORM_META,
+  apiFetch,
+  fmtCompact,
+  type Platform,
+} from "@/lib/api";
 
 interface SocialAccount {
   id: string;
@@ -59,7 +65,9 @@ export default function AccountsPage() {
   const load = async () => {
     try {
       const [accRes, healthRes] = await Promise.all([
-        apiFetch<{ accounts: SocialAccount[]; youtubeSyncError?: string }>("/api/accounts"),
+        apiFetch<{ accounts: SocialAccount[]; youtubeSyncError?: string }>(
+          "/api/accounts",
+        ),
         apiFetch<HealthStatus>("/api/health").catch(() => ({
           googleConfigured: true,
           metaConfigured: false,
@@ -103,7 +111,10 @@ export default function AccountsPage() {
   const handleSync = async () => {
     setSyncing(true);
     try {
-      const res = await apiFetch<{ youtubeSyncError?: string }>("/api/live/sync", { method: "POST" });
+      const res = await apiFetch<{ youtubeSyncError?: string }>(
+        "/api/live/sync",
+        { method: "POST" },
+      );
       if (res.youtubeSyncError) setYtNotice(res.youtubeSyncError);
       await load();
     } finally {
@@ -118,7 +129,9 @@ export default function AccountsPage() {
       return;
     }
     if (!health.metaConfigured) {
-      setModalNotice("Add META_APP_ID and META_APP_SECRET in Vercel Environment Variables first.");
+      setModalNotice(
+        "Add META_APP_ID and META_APP_SECRET in Vercel Environment Variables first.",
+      );
       return;
     }
     window.location.href = `${API_BASE}/api/auth/meta?platform=${platform}`;
@@ -169,7 +182,7 @@ export default function AccountsPage() {
           <h1 className="text-2xl font-semibold tracking-tight text-[#fafafa]">
             Connected accounts
           </h1>
-          <p className="text-sm text-[#a1a1aa] mt-1">
+          <p className="text-sm text-[#b3bfd7] mt-1">
             Official OAuth connections syncing real channel and page metrics.
           </p>
         </div>
@@ -192,15 +205,17 @@ export default function AccountsPage() {
             disabled={syncing}
             className="btn-secondary inline-flex items-center gap-1.5 px-3.5 py-2 text-xs disabled:opacity-50"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${syncing ? "animate-spin" : ""}`} />
+            <RefreshCw
+              className={`w-3.5 h-3.5 ${syncing ? "animate-spin" : ""}`}
+            />
             Refresh stats
           </button>
         </div>
       </header>
 
       {successMsg && (
-        <div className="rounded-lg bg-[#22c55e]/10 border border-[#22c55e]/30 px-4 py-3 text-xs text-[#d4d4d8] flex items-center gap-2.5">
-          <CheckCircle2 className="w-4 h-4 text-[#22c55e] shrink-0" />
+        <div className="rounded-lg bg-[#6be0cb]/10 border border-[#6be0cb]/30 px-4 py-3 text-xs text-[#d4d4d8] flex items-center gap-2.5">
+          <CheckCircle2 className="w-4 h-4 text-[#6be0cb] shrink-0" />
           <span>{successMsg}</span>
         </div>
       )}
@@ -209,7 +224,8 @@ export default function AccountsPage() {
         <div className="rounded-lg bg-amber-500/10 border border-amber-500/30 px-4 py-3 text-xs text-amber-200 flex items-start gap-2.5 leading-relaxed">
           <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
           <span>
-            <strong className="font-medium text-amber-100">Sync notice:</strong> {ytNotice}
+            <strong className="font-medium text-amber-100">Sync notice:</strong>{" "}
+            {ytNotice}
           </span>
         </div>
       )}
@@ -237,14 +253,20 @@ export default function AccountsPage() {
       {loading ? (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {[0, 1].map((i) => (
-            <div key={i} className="studio-card p-5 h-44 animate-pulse bg-[#111113]" />
+            <div
+              key={i}
+              className="studio-card p-5 h-44 animate-pulse bg-[#141c32]"
+            />
           ))}
         </div>
       ) : accounts.length === 0 ? (
         <div className="studio-card p-10 text-center space-y-3">
-          <div className="text-base font-medium text-[#fafafa]">No connected accounts yet</div>
-          <p className="text-xs text-[#a1a1aa] max-w-md mx-auto leading-relaxed">
-            Connect YouTube, Instagram, or Facebook via official OAuth to pull live channel views and insights.
+          <div className="text-base font-medium text-[#fafafa]">
+            No connected accounts yet
+          </div>
+          <p className="text-xs text-[#b3bfd7] max-w-md mx-auto leading-relaxed">
+            Connect YouTube, Instagram, or Facebook via official OAuth to pull
+            live channel views and insights.
           </p>
           <div className="pt-1">
             <button
@@ -263,14 +285,17 @@ export default function AccountsPage() {
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {accounts.map((acc) => (
-            <div key={acc.id} className="studio-card p-5 flex flex-col justify-between gap-4">
+            <div
+              key={acc.id}
+              className="studio-card p-5 flex flex-col justify-between gap-4"
+            >
               <div className="flex items-start justify-between gap-3">
                 <div className="flex items-start gap-3 min-w-0">
                   {acc.avatarUrl && (
                     <img
                       src={acc.avatarUrl}
                       alt={acc.displayName}
-                      className="w-10 h-10 rounded-full object-cover border border-[#27272a] shrink-0"
+                      className="w-10 h-10 rounded-full object-cover border border-[#2a3854] shrink-0"
                     />
                   )}
                   <div className="min-w-0">
@@ -285,43 +310,70 @@ export default function AccountsPage() {
                         {PLATFORM_META[acc.platform].label}
                       </span>
                       {acc.permissions && acc.permissions.length > 0 && (
-                        <span className="text-[11px] px-2 py-0.5 rounded-full bg-[#18181b] border border-[#27272a] text-[#a1a1aa]">
-                          {acc.platform === "youtube" ? "Analytics + Publish" : "Insights + Publish"}
+                        <span className="text-[11px] px-2 py-0.5 rounded-full bg-[#1c2742] border border-[#2a3854] text-[#b3bfd7]">
+                          {acc.platform === "youtube"
+                            ? "Analytics + Publish"
+                            : "Insights + Publish"}
                         </span>
                       )}
                     </div>
                     <h2 className="text-base font-medium text-[#fafafa] mt-1.5 truncate">
                       {acc.displayName}
                     </h2>
-                    <div className="text-xs text-[#a1a1aa] truncate">
-                      {acc.handle} · <span className="font-mono-num text-[#71717a]">{acc.externalId}</span>
+                    <div className="text-xs text-[#b3bfd7] truncate">
+                      {acc.handle} ·{" "}
+                      <span className="font-mono-num text-[#99a8c5]">
+                        {acc.externalId}
+                      </span>
                     </div>
                   </div>
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
                   <button
                     onClick={async () => {
-                      await apiFetch(`/api/accounts/${acc.id}`, {
-                        method: "PATCH",
-                        body: JSON.stringify({ status: acc.status === "paused" ? "live" : "paused" }),
-                      });
+                      try {
+                        await apiFetch(`/api/accounts/${acc.id}`, {
+                          method: "PATCH",
+                          body: JSON.stringify({
+                            status: acc.status === "paused" ? "live" : "paused",
+                          }),
+                        });
+                      } catch (e) {
+                        setError((e as Error).message);
+                        return;
+                      }
                       await load();
                     }}
-                    className="p-2 rounded-md border border-[#27272a] bg-[#18181b] hover:border-[#3f3f46] text-[#d4d4d8] transition-colors"
-                    title={acc.status === "paused" ? "Resume sync" : "Pause sync"}
+                    className="p-2 rounded-md border border-[#2a3854] bg-[#1c2742] hover:border-[#455472] text-[#d4d4d8] transition-colors"
+                    title={
+                      acc.status === "paused" ? "Resume sync" : "Pause sync"
+                    }
                   >
                     {acc.status === "paused" ? (
-                      <Play className="w-3.5 h-3.5 text-[#22c55e]" />
+                      <Play className="w-3.5 h-3.5 text-[#6be0cb]" />
                     ) : (
                       <Pause className="w-3.5 h-3.5" />
                     )}
                   </button>
                   <button
                     onClick={async () => {
-                      await apiFetch(`/api/accounts/${acc.id}`, { method: "DELETE" });
+                      if (
+                        !confirm(
+                          "Disconnect this account and cancel pending posts? In-flight transfers may finish.",
+                        )
+                      )
+                        return;
+                      try {
+                        await apiFetch(`/api/accounts/${acc.id}`, {
+                          method: "DELETE",
+                        });
+                      } catch (e) {
+                        setError((e as Error).message);
+                        return;
+                      }
                       await load();
                     }}
-                    className="p-2 rounded-md border border-[#27272a] bg-[#18181b] text-rose-400 hover:border-rose-500/40 hover:bg-rose-500/10 transition-colors"
+                    className="p-2 rounded-md border border-[#2a3854] bg-[#1c2742] text-rose-400 hover:border-rose-500/40 hover:bg-rose-500/10 transition-colors"
                     title="Remove account"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
@@ -329,26 +381,34 @@ export default function AccountsPage() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-4 gap-3 pt-3.5 border-t border-[#27272a] text-xs font-mono-num">
+              <div className="grid grid-cols-4 gap-3 pt-3.5 border-t border-[#2a3854] text-xs font-mono-num">
                 <div>
-                  <div className="text-[#fafafa] font-medium text-sm">{fmtCompact(acc.followers)}</div>
-                  <span className="text-[#71717a]">
+                  <div className="text-[#fafafa] font-medium text-sm">
+                    {fmtCompact(acc.followers)}
+                  </div>
+                  <span className="text-[#99a8c5]">
                     {acc.platform === "youtube" ? "Subscribers" : "Followers"}
                   </span>
                 </div>
                 <div>
-                  <div className="text-[#fafafa] font-medium text-sm">{fmtCompact(acc.totalViews)}</div>
-                  <span className="text-[#71717a]">Total views</span>
+                  <div className="text-[#fafafa] font-medium text-sm">
+                    {fmtCompact(acc.totalViews)}
+                  </div>
+                  <span className="text-[#99a8c5]">Total views</span>
                 </div>
                 <div>
-                  <div className="text-[#fafafa] font-medium text-sm">{fmtCompact(acc.videoCount ?? 0)}</div>
-                  <span className="text-[#71717a]">
+                  <div className="text-[#fafafa] font-medium text-sm">
+                    {fmtCompact(acc.videoCount ?? 0)}
+                  </div>
+                  <span className="text-[#99a8c5]">
                     {acc.platform === "youtube" ? "Videos" : "Posts"}
                   </span>
                 </div>
                 <div>
-                  <div className="text-[#22c55e] font-medium text-sm">{acc.liveViewsPerMin}/min</div>
-                  <span className="text-[#71717a]">Live rate</span>
+                  <div className="text-[#6be0cb] font-medium text-sm">
+                    {acc.liveViewsPerMin}/min
+                  </div>
+                  <span className="text-[#99a8c5]">Snapshot rate</span>
                 </div>
               </div>
             </div>
@@ -356,9 +416,12 @@ export default function AccountsPage() {
         </div>
       )}
 
-      <div className="flex items-center gap-2 text-xs text-[#71717a] pt-1">
-        <ShieldCheck className="w-3.5 h-3.5 text-[#22c55e] shrink-0" />
-        <span>Tokens stay in signed HttpOnly cookies; no simulated or mock metrics are used.</span>
+      <div className="flex items-center gap-2 text-xs text-[#99a8c5] pt-1">
+        <ShieldCheck className="w-3.5 h-3.5 text-[#6be0cb] shrink-0" />
+        <span>
+          Tokens stay in signed HttpOnly cookies; no simulated or mock metrics
+          are used.
+        </span>
       </div>
 
       {pickerOpen && (
@@ -367,20 +430,22 @@ export default function AccountsPage() {
           onClick={() => setPickerOpen(false)}
         >
           <div
-            className="w-full max-w-md rounded-xl p-5 space-y-4 border border-[#3f3f46] bg-[#111113]"
+            className="w-full max-w-md rounded-xl p-5 space-y-4 border border-[#455472] bg-[#141c32]"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-4">
               <div>
-                <h2 className="text-base font-semibold text-[#fafafa]">Add account</h2>
-                <p className="text-xs text-[#a1a1aa] mt-0.5">
+                <h2 className="text-base font-semibold text-[#fafafa]">
+                  Add account
+                </h2>
+                <p className="text-xs text-[#b3bfd7] mt-0.5">
                   Choose a platform to sign in with its official OAuth flow.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setPickerOpen(false)}
-                className="p-1.5 rounded-md border border-[#27272a] hover:bg-[#18181b] text-[#a1a1aa] hover:text-[#fafafa]"
+                className="p-1.5 rounded-md border border-[#2a3854] hover:bg-[#1c2742] text-[#b3bfd7] hover:text-[#fafafa]"
                 aria-label="Close"
               >
                 <X className="w-4 h-4" />
@@ -402,30 +467,36 @@ export default function AccountsPage() {
                     key={item.id}
                     type="button"
                     onClick={() => handleChoosePlatform(item.id)}
-                    className="w-full text-left rounded-lg p-3.5 bg-[#18181b] hover:bg-[#18181b] border border-[#27272a] hover:border-[#3f3f46] transition-colors flex items-center justify-between gap-3 group"
+                    className="w-full text-left rounded-lg p-3.5 bg-[#1c2742] hover:bg-[#1c2742] border border-[#2a3854] hover:border-[#455472] transition-colors flex items-center justify-between gap-3 group"
                   >
                     <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-9 h-9 rounded-md border border-[#27272a] bg-[#111113] flex items-center justify-center shrink-0">
+                      <div className="w-9 h-9 rounded-md border border-[#2a3854] bg-[#141c32] flex items-center justify-center shrink-0">
                         <Icon className={`w-4 h-4 ${item.accent}`} />
                       </div>
                       <div className="min-w-0">
                         <div className="flex items-center gap-2">
-                          <span className="font-medium text-sm text-[#fafafa]">{item.name}</span>
+                          <span className="font-medium text-sm text-[#fafafa]">
+                            {item.name}
+                          </span>
                           <span
                             className={`text-[10px] px-1.5 py-0.5 rounded-full font-medium ${
                               item.ready
-                                ? "bg-[#22c55e]/15 text-[#22c55e]"
+                                ? "bg-[#6be0cb]/15 text-[#6be0cb]"
                                 : "bg-amber-500/15 text-amber-300"
                             }`}
                           >
                             {item.ready ? "Ready" : "Needs key"}
                           </span>
                         </div>
-                        <div className="text-xs text-[#a1a1aa] truncate mt-0.5">{item.subtitle}</div>
-                        <div className="text-[11px] text-[#71717a] mt-0.5">{item.perms}</div>
+                        <div className="text-xs text-[#b3bfd7] truncate mt-0.5">
+                          {item.subtitle}
+                        </div>
+                        <div className="text-[11px] text-[#99a8c5] mt-0.5">
+                          {item.perms}
+                        </div>
                       </div>
                     </div>
-                    <ArrowRight className="w-4 h-4 text-[#71717a] group-hover:text-[#fafafa] transition-colors shrink-0" />
+                    <ArrowRight className="w-4 h-4 text-[#99a8c5] group-hover:text-[#fafafa] transition-colors shrink-0" />
                   </button>
                 );
               })}

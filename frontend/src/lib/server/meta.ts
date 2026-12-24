@@ -102,41 +102,9 @@ export async function fetchInstagramAccountMetrics(
     );
   }
 
-  // Account-level views over last 28d (Meta v22.0 unified views / total_views)
-  let accountViews28d = 0;
-  let accInsErr: string | undefined;
-  try {
-    const until = Math.floor(Date.now() / 1000);
-    const since = until - 28 * 86400;
-    for (const accMetric of ["views", "total_views"]) {
-      const accInsRes = await fetchWithTimeout(
-        `${graphBase}/${encodeURIComponent(igId)}/insights?metric=${accMetric}&period=day&metric_type=total_value&since=${since}&until=${until}&access_token=${encodeURIComponent(accessToken)}`,
-        undefined,
-        6000
-      );
-      if (accInsRes.ok) {
-        const accInsJson = (await accInsRes.json().catch(() => ({ data: [] }))) as { data?: InsightRow[] };
-        const vRow = (accInsJson.data || []).find((d) => d.name === accMetric);
-        const val = Number(
-          vRow?.total_value?.value ??
-            (vRow?.values || []).reduce((s, p) => s + Number(p.value || 0), 0)
-        );
-        if (val > 0) {
-          accountViews28d = val;
-          break;
-        }
-      } else if (!accInsErr) {
-        const eBody = (await accInsRes.json().catch(() => ({}))) as { error?: { message?: string } };
-        if (eBody?.error?.message) accInsErr = eBody.error.message;
-      }
-    }
-  } catch {
-    // ignore
-  }
+  const errMsg = mediaErr || (items.every((m) => !m.insights?.data?.length) ? insightErr : undefined);
 
-  const errMsg = mediaErr || (items.every((m) => !m.insights?.data?.length) ? insightErr || accInsErr : undefined);
 
-  const nowMs = Date.now();
   const parsed: IgMediaParsed[] = items.map((m, idx) => {
     const ins = parseInsightMap(m.insights?.data);
     const views = Number(ins.views ?? ins.total_views ?? ins.plays ?? ins.impressions ?? 0);
@@ -178,16 +146,14 @@ export async function fetchInstagramAccountMetrics(
       thumbGradient: [PALETTE[idx % PALETTE.length], "#0f172a"],
       live48hBars: Array(16).fill(0),
       live60mBars: Array(12).fill(0),
-      live48hViews: views,
+      live48hViews: 0,
       live60mViews: 0,
     };
   });
 
   const mediaViewsSum = parsed.reduce((s, m) => s + m.views, 0);
-  const totalViews = Math.max(mediaViewsSum, accountViews28d);
-  const viewsLast48h = parsed
-    .filter((m) => m.timestampMs > 0 && nowMs - m.timestampMs <= 48 * 3600 * 1000)
-    .reduce((s, m) => s + m.views, 0);
+  const totalViews = mediaViewsSum;
+  const viewsLast48h = 0;
   const totalInteractions = parsed.reduce((s, m) => s + m.likes + m.comments + m.shares + m.saved, 0);
   const engagementRatePct =
     totalViews > 0 ? Number(((totalInteractions / totalViews) * 100).toFixed(2)) : 0;
@@ -270,3 +236,4 @@ export async function refreshMetaAccounts(
     error: firstErr,
   };
 }
+

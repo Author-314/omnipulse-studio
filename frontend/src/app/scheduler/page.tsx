@@ -1,246 +1,409 @@
 "use client";
-
-import { useEffect, useState } from "react";
-import { CalendarPlus, Send, Trash2 } from "lucide-react";
-import { PLATFORM_META, apiFetch, type ContentFormat, type Platform } from "@/lib/api";
-
-interface Account {
+import { useState, useEffect } from "react";
+import { CalendarDays, RefreshCw } from "lucide-react";
+import { apiFetch, PLATFORM_META } from "@/lib/api";
+import type { ConnectedAccount } from "@/lib/server/types";
+import type { Payload } from "@/lib/server/publish";
+type Item = {
   id: string;
-  platform: Platform;
-  handle: string;
-  displayName: string;
+  account_id: string;
+  platform: ConnectedAccount["platform"];
+  run_at: string;
+  state: string;
+  payload: Payload;
+  error?: string;
+  remote_id?: string;
+};
+function local(date: Date) {
+  return new Date(+date - date.getTimezoneOffset() * 60000)
+    .toISOString()
+    .slice(0, 16);
 }
-
-interface ScheduleItem {
-  id: string;
-  title: string;
-  caption: string;
-  hashtags: string;
-  format: ContentFormat;
-  platforms: Platform[];
-  scheduledAt: string;
-  status: string;
+function instant(s: string) {
+  const t = new Date(s);
+  if (!Number.isFinite(+t) || local(t) !== s || +t <= Date.now())
+    throw Error("Choose a valid future time in your local time zone.");
+  return t.toISOString();
 }
-
-export default function SchedulerPage() {
-  const [accounts, setAccounts] = useState<Account[]>([]);
-  const [schedules, setSchedules] = useState<ScheduleItem[]>([]);
-  const [title, setTitle] = useState("");
-  const [caption, setCaption] = useState("");
-  const [hashtags, setHashtags] = useState("#shorts #reels #creator");
-  const [format, setFormat] = useState<ContentFormat>("short");
-  const [mediaUrl, setMediaUrl] = useState("");
-  const [selectedAccounts, setSelectedAccounts] = useState<string[]>([]);
-  const [scheduledAt, setScheduledAt] = useState("");
-  const [message, setMessage] = useState("");
-
-  const refresh = async () => {
-    const [aRes, sRes] = await Promise.all([
-      apiFetch<{ accounts: Account[] }>("/api/accounts"),
-      apiFetch<{ schedules: ScheduleItem[] }>("/api/schedules"),
-    ]);
-    setAccounts(aRes.accounts);
-    setSchedules(sRes.schedules);
-    if (selectedAccounts.length === 0 && aRes.accounts.length > 0) {
-      setSelectedAccounts(aRes.accounts.slice(0, 2).map((a) => a.id));
-    }
-  };
-
-  useEffect(() => {
-    setScheduledAt(new Date(Date.now() + 3600_000).toISOString().slice(0, 16));
-    void refresh();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  const toggleAccount = (id: string) => {
-    setSelectedAccounts((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
-  };
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setMessage("");
+export default function Scheduler() {
+  const [items, setItems] = useState<Item[]>([]),
+    [accounts, setAccounts] = useState<ConnectedAccount[]>([]),
+    [ready, setReady] = useState(false),
+    [busy, setBusy] = useState(false),
+    [notice, setNotice] = useState(""),
+    [error, setError] = useState(""),
+    [time, setTime] = useState(""),
+    [zone, setZone] = useState(""),
+    [media, setMedia] = useState(""),
+    [format, setFormat] = useState("short"),
+    [filter, setFilter] = useState(""),
+    [edit, setEdit] = useState(""),
+    [newTime, setNewTime] = useState(""),
+    [privacy, setPrivacy] = useState("private");
+  async function refresh() {
+    const res = await apiFetch<{ schedules: Item[]; enabled: boolean }>(
+      "/api/schedules",
+    );
+    setItems(res.schedules);
+    setReady(res.enabled);
+  }
+  async function run(fn: () => Promise<void>) {
+    setBusy(true);
+    setError("");
+    setNotice("");
     try {
-      await apiFetch("/api/schedules", {
-        method: "POST",
-        body: JSON.stringify({
-          title,
-          caption,
-          hashtags,
-          format,
-          accountIds: selectedAccounts,
-          mediaUrl,
-          scheduledAt: new Date(scheduledAt).toISOString(),
-          timezone: "Asia/Kolkata",
-        }),
-      });
-      setTitle("");
-      setCaption("");
-      setMediaUrl("");
-      setMessage("Scheduled across selected accounts.");
-      await refresh();
-    } catch (err) {
-      setMessage(err instanceof Error ? err.message : "Failed to schedule");
+      await fn();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
     }
-  };
-
+  }
+  useEffect(() => {
+    setZone(Intl.DateTimeFormat().resolvedOptions().timeZone);
+    setTime(
+      local(
+        new Date(
+          Date.now() + Number(localStorage.getItem("lead") || 60) * 60000,
+        ),
+      ),
+    );
+    setPrivacy(localStorage.getItem("visibility") || "private");
+    void run(async () => {
+      await Promise.all([
+        refresh(),
+        apiFetch<{ accounts: ConnectedAccount[] }>("/api/accounts").then((r) =>
+          setAccounts(r.accounts),
+        ),
+      ]);
+    });
+  }, []);
+  useEffect(() => {
+    if (
+      !items.some((i) =>
+        ["checking", "processing", "scheduled"].includes(i.state),
+      )
+    )
+      return;
+    const id = setInterval(() => {
+      if (!busy) refresh().catch((e) => setError(e.message));
+    }, 30000);
+    return () => clearInterval(id);
+  }, [items, busy]);
+  async function upload(file: File) {
+    setMedia("");
+    if (file.size > 50 * 1024 * 1024) throw Error("Use a file up to 50 MB.");
+    const { url, upload } = await apiFetch<{ url: string; upload: string }>(
+      "/api/media",
+      {
+        method: "POST",
+        body: JSON.stringify({ extension: file.name.split(".").pop() }),
+      },
+    );
+    const res = await fetch(upload, {
+      method: "PUT",
+      body: file,
+      headers: { "Content-Type": file.type },
+    });
+    if (!res.ok)
+      throw Error("Upload failed. Check the file and storage limit.");
+    setMedia(url);
+    setNotice(
+      "Uploaded. Review visibility and destinations before scheduling.",
+    );
+  }
   return (
-    <div className="space-y-6">
-      <header>
-        <h1 className="text-2xl font-semibold tracking-tight text-[#fafafa]">Scheduler</h1>
-        <p className="text-sm text-[#a1a1aa] mt-1">
-          Queue Shorts, Reels, and posts across your connected channels.
+    <div className="stack">
+      <div className="row">
+        <h1>Scheduler</h1>
+        <button
+          className="secondary"
+          disabled={busy}
+          onClick={() => run(refresh)}
+        >
+          <RefreshCw size={16} />
+          Refresh
+        </button>
+      </div>
+      {error && <p role="alert">{error}</p>}
+      {notice && <p role="status">{notice}</p>}
+      {!ready && !busy && (
+        <p>
+          Scheduling is offline. See the{" "}
+          <a href="/how-to">worker setup guide</a>.
         </p>
-      </header>
-
-      <div className="grid grid-cols-1 lg:grid-cols-5 gap-6">
-        <form onSubmit={handleSubmit} className="studio-card p-5 lg:col-span-2 space-y-4">
-          <div className="flex items-center gap-2 font-medium text-sm text-[#fafafa]">
-            <CalendarPlus className="w-4 h-4 text-[#a1a1aa]" /> New scheduled drop
-          </div>
-
-          <input
-            required
-            placeholder="Title (e.g. Why GPUs Beat CPUs in 40s)"
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            className="w-full bg-[#09090b] border border-[#27272a] focus:border-[#3f3f46] rounded-md px-3 py-2 text-sm text-[#fafafa] placeholder:text-[#71717a]"
-          />
-
-          <div className="grid grid-cols-3 gap-2">
-            {(["short", "video", "post"] as ContentFormat[]).map((f) => (
-              <button
-                type="button"
-                key={f}
-                onClick={() => setFormat(f)}
-                className={`py-2 rounded-md text-xs font-medium capitalize border transition-colors ${
-                  format === f
-                    ? "bg-[#fafafa] text-[#09090b] border-[#fafafa]"
-                    : "bg-[#09090b] border-[#27272a] text-[#a1a1aa] hover:text-[#fafafa]"
-                }`}
-              >
-                {f}
-              </button>
-            ))}
-          </div>
-
-          <textarea
-            rows={3}
-            placeholder="Caption"
-            value={caption}
-            onChange={(e) => setCaption(e.target.value)}
-            className="w-full bg-[#09090b] border border-[#27272a] focus:border-[#3f3f46] rounded-md px-3 py-2 text-sm text-[#fafafa] placeholder:text-[#71717a]"
-          />
-
-          <input
-            placeholder="Hashtags"
-            value={hashtags}
-            onChange={(e) => setHashtags(e.target.value)}
-            className="w-full bg-[#09090b] border border-[#27272a] focus:border-[#3f3f46] rounded-md px-3 py-2 text-sm text-[#fafafa] placeholder:text-[#71717a]"
-          />
-
-          <input
-            required
-            placeholder="Public HTTPS media URL"
-            value={mediaUrl}
-            onChange={(e) => setMediaUrl(e.target.value)}
-            className="w-full bg-[#09090b] border border-[#27272a] focus:border-[#3f3f46] rounded-md px-3 py-2 text-sm text-[#fafafa] placeholder:text-[#71717a]"
-          />
-
-          <input
-            type="datetime-local"
-            value={scheduledAt}
-            onChange={(e) => setScheduledAt(e.target.value)}
-            className="w-full bg-[#09090b] border border-[#27272a] focus:border-[#3f3f46] rounded-md px-3 py-2 text-sm text-[#fafafa]"
-          />
-
-          <div className="space-y-2">
-            <div className="text-xs text-[#a1a1aa]">Target accounts</div>
-            <div className="flex flex-wrap gap-2">
-              {accounts.map((a) => {
-                const picked = selectedAccounts.includes(a.id);
-                return (
-                  <button
-                    type="button"
-                    key={a.id}
-                    onClick={() => toggleAccount(a.id)}
-                    className={`px-2.5 py-1.5 rounded-md text-xs border transition-colors ${
-                      picked
-                        ? "border-[#fafafa] bg-[#18181b] text-[#fafafa]"
-                        : "border-[#27272a] bg-[#09090b] text-[#a1a1aa] hover:text-[#fafafa]"
-                    }`}
-                  >
-                    {a.handle} ({PLATFORM_META[a.platform].label})
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {message && <div className="text-xs text-[#22c55e]">{message}</div>}
-
-          <button type="submit" className="btn-primary w-full py-2.5 text-xs">
-            Schedule drop
+      )}
+      <div className="split">
+        <form
+          className="panel"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const form = e.currentTarget,
+              data = new FormData(form);
+            void run(async () => {
+              const accountIds = data.getAll("account");
+              if (!accountIds.length)
+                throw Error("Select at least one account.");
+              await apiFetch("/api/schedules", {
+                method: "POST",
+                body: JSON.stringify({
+                  title: data.get("title"),
+                  caption: data.get("caption"),
+                  hashtags: data.get("hashtags"),
+                  mediaUrl: media,
+                  accountIds,
+                  scheduledAt: instant(time),
+                  timezone: zone,
+                  format,
+                  privacy,
+                }),
+              });
+              form.reset();
+              setMedia("");
+              setNotice("Added to the queue.");
+              await refresh();
+            });
+          }}
+        >
+          <h2>New post</h2>
+          <fieldset className="stack">
+            <legend className="mb-2">Destinations</legend>
+            {accounts
+              .filter((a) => a.status === "live")
+              .map((a) => (
+                <label key={a.id} className="check">
+                  <input type="checkbox" name="account" value={a.id} />
+                  {PLATFORM_META[a.platform].label} · {a.displayName}
+                </label>
+              ))}
+            {!accounts.some((a) => a.status === "live") && (
+              <p>
+                <a href="/accounts">Connect or resume an account</a>
+              </p>
+            )}
+          </fieldset>
+          <label>
+            Format
+            <select value={format} onChange={(e) => setFormat(e.target.value)}>
+              <option value="short">Short video / Reel</option>
+              <option value="video">Video</option>
+              <option value="post">Photo · Facebook or Instagram</option>
+            </select>
+          </label>
+          <label>
+            Title
+            <input name="title" maxLength={100} required />
+          </label>
+          <label>
+            Caption
+            <textarea name="caption" rows={3} maxLength={1800} />
+          </label>
+          <label>
+            Hashtags
+            <input
+              name="hashtags"
+              placeholder="#behindthescenes"
+              maxLength={250}
+            />
+          </label>
+          <small>
+            Anyone with the file link can view the original, even for private
+            YouTube posts. Upload only media you can share publicly.
+          </small>
+          <label>
+            Upload MP4, MOV or JPEG · up to 50 MB
+            <input
+              disabled={busy || !ready}
+              type="file"
+              accept=".mp4,.mov,.jpg,.jpeg"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) void run(() => upload(file));
+              }}
+            />
+          </label>
+          <label>
+            Studio media URL
+            <input
+              required
+              type="url"
+              value={media}
+              placeholder="Link from the studio-media bucket"
+              onChange={(e) => setMedia(e.target.value)}
+            />
+          </label>
+          <label>
+            Publish time · {zone}
+            <input
+              required
+              type="datetime-local"
+              value={time}
+              onChange={(e) => setTime(e.target.value)}
+            />
+          </label>
+          <label>
+            YouTube visibility
+            <select
+              value={privacy}
+              onChange={(e) => setPrivacy(e.target.value)}
+            >
+              <option value="private">Private</option>
+              <option value="unlisted">Unlisted</option>
+              <option value="public">Public</option>
+            </select>
+          </label>
+          <small>
+            Facebook and Instagram use the destination’s audience. Instagram
+            videos are sent as Reels. Facebook receives a Page video. YouTube
+            determines Shorts eligibility.
+          </small>
+          <button className="action" disabled={busy || !ready}>
+            <CalendarDays size={17} />
+            Schedule post
           </button>
         </form>
-
-        <div className="studio-card p-5 lg:col-span-3 space-y-3">
-          <h2 className="font-medium text-sm text-[#fafafa]">Queue ({schedules.length})</h2>
-          {schedules.length === 0 ? (
-            <div className="rounded-lg border border-[#27272a] bg-[#09090b] p-8 text-center text-xs text-[#71717a]">
-              No scheduled drops yet.
-            </div>
-          ) : (
-            schedules.map((s) => (
-              <div key={s.id} className="rounded-lg border border-[#27272a] bg-[#18181b] p-4 flex flex-wrap items-center justify-between gap-3">
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2">
-                    <span className="text-[11px] capitalize px-2 py-0.5 rounded bg-[#111113] border border-[#27272a] text-[#a1a1aa]">
-                      {s.format}
-                    </span>
-                    <span className="font-medium text-sm text-[#fafafa]">{s.title}</span>
-                  </div>
-                  <div className="text-xs text-[#a1a1aa]">
-                    {new Date(s.scheduledAt).toLocaleString()} · {s.platforms.map((p) => PLATFORM_META[p].label).join(", ")}
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <span
-                    className={`text-xs capitalize px-2.5 py-1 rounded-full ${
-                      s.status === "published"
-                        ? "bg-[#22c55e]/15 text-[#22c55e]"
-                        : "bg-amber-500/15 text-amber-300"
-                    }`}
-                  >
-                    {s.status}
-                  </span>
-                  {s.status !== "published" && (
-                    <button
-                      onClick={async () => {
-                        await apiFetch(`/api/schedules/${s.id}/publish`, { method: "POST" });
-                        await refresh();
-                      }}
-                      className="p-2 rounded-md border border-[#27272a] bg-[#111113] hover:border-[#3f3f46] text-[#fafafa]"
-                      title="Publish now"
-                    >
-                      <Send className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                  <button
-                    onClick={async () => {
-                      await apiFetch(`/api/schedules/${s.id}`, { method: "DELETE" });
-                      await refresh();
-                    }}
-                    className="p-2 rounded-md border border-[#27272a] bg-[#111113] text-rose-400 hover:border-rose-500/40 hover:bg-rose-500/10"
-                    title="Delete"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
-            ))
+        <section className="panel">
+          <h2>Queue and history · {items.length}</h2>
+          <label>
+            Filter posts
+            <input
+              type="search"
+              placeholder="Title, platform or status"
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+            />
+          </label>
+          {!items.length && (
+            <p>
+              Your scheduled posts will appear here, one entry per destination.
+            </p>
           )}
-        </div>
+          {items
+            .filter((i) =>
+              [i.payload.title, i.platform, i.state]
+                .join(" ")
+                .toLowerCase()
+                .includes(filter.toLowerCase()),
+            )
+            .map((i) => {
+              const url = "/api/schedules/" + i.id;
+              return (
+                <div key={i.id} className="entry stack">
+                  <div>
+                    <div className="row">
+                      <b>{i.payload.title}</b>
+                      <span className="mint">{i.state}</span>
+                    </div>
+                    <p>
+                      {PLATFORM_META[i.platform].label} ·{" "}
+                      {accounts.find((a) => a.id === i.account_id)
+                        ?.displayName || i.account_id}
+                    </p>
+                    <small>
+                      {new Date(i.run_at).toLocaleString()} ·{" "}
+                      {i.platform === "youtube"
+                        ? i.payload.privacy
+                        : i.payload.format}
+                    </small>
+                  </div>
+                  {i.error && <p role="alert">{i.error}</p>}
+                  {i.remote_id && (
+                    <p>
+                      Platform receipt {i.remote_id}. Check visibility and
+                      processing on the platform.
+                    </p>
+                  )}
+                  <div className="row">
+                    {["scheduled", "failed", "paused"].includes(i.state) && (
+                      <>
+                        <button
+                          disabled={busy}
+                          className="secondary"
+                          onClick={() => {
+                            if (
+                              confirm(
+                                "Send " +
+                                  i.payload.title +
+                                  " to " +
+                                  i.platform +
+                                  " now?",
+                              )
+                            )
+                              void run(async () => {
+                                await apiFetch(url + "/publish", {
+                                  method: "POST",
+                                });
+                                await refresh();
+                              });
+                          }}
+                        >
+                          Publish now
+                        </button>
+                        <button
+                          className="secondary"
+                          onClick={() => {
+                            setEdit(i.id);
+                            setNewTime(local(new Date(i.run_at)));
+                          }}
+                        >
+                          Reschedule
+                        </button>
+                      </>
+                    )}
+                    {i.state !== "processing" && (
+                      <button
+                        disabled={busy}
+                        className="secondary"
+                        onClick={() => {
+                          if (
+                            confirm(
+                              "Remove this entry? Posts already sent will stay on the platform.",
+                            )
+                          )
+                            void run(async () => {
+                              await apiFetch(url, { method: "DELETE" });
+                              await refresh();
+                            });
+                        }}
+                      >
+                        Remove
+                      </button>
+                    )}
+                  </div>
+                  {edit === i.id && (
+                    <div className="stack">
+                      <label>
+                        New local time
+                        <input
+                          type="datetime-local"
+                          value={newTime}
+                          onChange={(e) => setNewTime(e.target.value)}
+                        />
+                      </label>
+                      <button
+                        className="action"
+                        disabled={busy}
+                        onClick={() =>
+                          run(async () => {
+                            await apiFetch(url, {
+                              method: "PATCH",
+                              body: JSON.stringify({
+                                scheduledAt: instant(newTime),
+                              }),
+                            });
+                            setEdit("");
+                            await refresh();
+                          })
+                        }
+                      >
+                        Save time
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+        </section>
       </div>
     </div>
   );

@@ -199,28 +199,6 @@ export function writeAccountsCookie(
   setHttpCookie(res, ACCOUNTS_COOKIE, signed, SESSION_TTL_SEC, req);
 }
 
-export function readSchedulesCookie(req: NextRequest, userId: string): ScheduledPost[] {
-  const raw = req.cookies.get(SCHEDULES_COOKIE)?.value;
-  const parsed = verifyToken<{ uid: string; items: ScheduledPost[] }>(raw, getSecret());
-  if (!parsed || parsed.uid !== userId || !Array.isArray(parsed.items)) return [];
-  return parsed.items;
-}
-
-export function writeSchedulesCookie(
-  res: NextResponse,
-  userId: string,
-  items: ScheduledPost[],
-  req: NextRequest
-) {
-  setHttpCookie(
-    res,
-    SCHEDULES_COOKIE,
-    signToken({ uid: userId, items: items.slice(0, 12) }, getSecret()),
-    SESSION_TTL_SEC,
-    req
-  );
-}
-
 export function setHttpCookie(
   res: NextResponse,
   name: string,
@@ -313,11 +291,11 @@ export function getDateRangeBounds(range: string): { startDate: string; endDate:
   const endDate = isoDateDaysAgo(0);
   switch (range) {
     case "7d":
-      return { startDate: isoDateDaysAgo(7), endDate };
+      return { startDate: isoDateDaysAgo(6), endDate };
     case "90d":
-      return { startDate: isoDateDaysAgo(90), endDate };
+      return { startDate: isoDateDaysAgo(89), endDate };
     case "365d":
-      return { startDate: isoDateDaysAgo(365), endDate };
+      return { startDate: isoDateDaysAgo(364), endDate };
     case "lifetime":
       return { startDate: "2005-01-01", endDate };
     case "year_2026":
@@ -332,6 +310,6 @@ export function getDateRangeBounds(range: string): { startDate: string; endDate:
       return { startDate: "2026-09-01", endDate: "2026-09-30" };
     case "28d":
     default:
-      return { startDate: isoDateDaysAgo(28), endDate };
+      return { startDate: isoDateDaysAgo(27), endDate };
   }
 }

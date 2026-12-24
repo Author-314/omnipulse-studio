@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -17,6 +18,7 @@ describe("OmniPulse Studio Backend", () => {
     tempDb = path.join(os.tmpdir(), `omnipulse-test-${Date.now()}.json`);
     const env = loadEnv({
       NODE_ENV: "test",
+      SESSION_SECRET: "test-session-signature",
       PORT: "4000",
       CORS_ORIGIN: "http://localhost:3000",
       LIVE_SYNC_INTERVAL_SEC: "90",
@@ -106,6 +108,8 @@ describe("OmniPulse Studio Backend", () => {
     assert.equal(okRes.status, 201);
     const created = (await okRes.json()) as { schedule: { id: string; platforms: string[] } };
     assert.equal(created.schedule.platforms.length, 3);
+    const publish = await fetch(baseUrl+"/api/schedules/"+created.schedule.id+"/publish",{method:"POST"});
+    assert.equal(publish.status,501);
   });
 
   it("serves cross-platform analytics desk and neutralizes CSV formula injection", async () => {
@@ -118,7 +122,7 @@ describe("OmniPulse Studio Backend", () => {
     assert.equal(sanitizeCsvCell("=CMD|' /C calc'!A0"), `"'=CMD|' /C calc'!A0"`);
   });
 
-  it("handles Google OAuth status, unconfigured redirect, and signed demo session cookies", async () => {
+  it("handles Google OAuth status, unconfigured redirect, and signed Google session cookies", async () => {
     const meBefore = await fetch(`${baseUrl}/api/auth/me`);
     assert.equal(meBefore.status, 200);
     const beforeData = (await meBefore.json()) as { authenticated: boolean; googleConfigured: boolean };
@@ -130,14 +134,15 @@ describe("OmniPulse Studio Backend", () => {
     assert.match(googleRedirect.headers.get("location") || "", /auth=missing_google_config/);
 
     const demoRes = await fetch(`${baseUrl}/api/auth/demo`, { method: "POST" });
-    assert.equal(demoRes.status, 200);
-    const cookie = demoRes.headers.get("set-cookie")?.split(";")[0] || "";
-    assert.match(cookie, /^omnipulse_session=/);
-
+    assert.equal(demoRes.status, 404);
+    assert.equal(demoRes.headers.get("set-cookie"), null);
+    const body = Buffer.from(JSON.stringify({id:"user", name:"Test", email:"test@example.com",provider:"google",exp:Date.now()+60000})).toString("base64url");
+    const signature = crypto.createHmac("sha256","test-session-signature").update(body).digest("base64url");
+    const cookie = "omnipulse_session=" + body + "." + signature;
     const meAfter = await fetch(`${baseUrl}/api/auth/me`, { headers: { Cookie: cookie } });
     const afterData = (await meAfter.json()) as { authenticated: boolean; user: { provider: string } | null };
     assert.equal(afterData.authenticated, true);
-    assert.equal(afterData.user?.provider, "demo");
+    assert.equal(afterData.user?.provider, "google");
 
     const logoutRes = await fetch(`${baseUrl}/api/auth/logout`, { method: "POST", headers: { Cookie: cookie } });
     assert.equal(logoutRes.status, 200);

@@ -1,698 +1,398 @@
 "use client";
-
-import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
-import { AlertCircle, ExternalLink, RefreshCw, SlidersHorizontal, X } from "lucide-react";
-import { apiFetch, fmtCompact } from "@/lib/api";
-import { defaultInsightsAdapter } from "@/lib/insights/adapter";
-import type {
-  AdvancedReportId,
-  DateRangePreset,
-  HourlyBar,
-  InsightsDataBundle,
-  InsightsTabKey,
-  SegmentItem,
-  VideoSummaryItem,
-} from "@/lib/insights/types";
-import { AdvancedModeOverlay } from "./AdvancedModeOverlay";
-import { AudienceTab } from "./AudienceTab";
-import { ContentTab } from "./ContentTab";
-import { OverviewTab } from "./OverviewTab";
-import { ProportionBar } from "./ProportionBar";
+import { useState, useEffect } from "react";
 import { TimeSeriesChart } from "./TimeSeriesChart";
-
-const TABS: { key: InsightsTabKey; label: string }[] = [
-  { key: "hub_overview", label: "Overview" },
-  { key: "hub_content", label: "Content" },
-  { key: "hub_audience", label: "Audience" },
-];
-
-interface ConnectedAccountSummary {
+import type { TimeSeriesPoint, InsightsTabKey } from "@/lib/insights/types";
+import { apiFetch, PLATFORM_META } from "@/lib/api";
+import type { ConnectedAccount } from "@/lib/server/types";
+type Video = {
   id: string;
-  platform: "youtube" | "instagram" | "facebook";
-  handle: string;
-  displayName: string;
-  externalId: string;
-  avatarUrl?: string;
-}
-
-interface SingleVideoInsightsResponse {
-  ok: boolean;
-  videoId?: string;
-  dailySeries?: Array<{ date: string; label: string; value: number; watchHours: number; subsNet: number; likes: number }>;
-  trafficSources?: SegmentItem[];
-  error?: string;
-}
-
-interface LiveYouTubeInsightsResponse {
-  connected: boolean;
-  platform?: "youtube" | "instagram" | "facebook";
+  title: string;
+  views: number | null;
+  lifetimeViews?: number;
+  thumbnailUrl?: string;
+  publishedAt: string;
+  permalink?: string;
+  watchHours?: number;
+};
+type Segment = { label: string; pct: number };
+type Report = {
   notice?: string;
-  channel?: {
-    name: string;
-    handle: string;
-    avatarUrl?: string;
-    totalSubscribers: number;
-    totalViews: number;
-    videoCount: number;
-  };
-  totals?: {
-    views: number;
-    watchTimeHours: number;
-    subscribersDelta: number;
-    realtime48hTotal: number;
-  };
-  dailySeries?: Array<{
-    date: string;
-    label: string;
-    value: number;
-    watchHours: number;
-    subsNet: number;
-    likes: number;
-  }>;
-  realtime48hBars?: HourlyBar[];
-  videos?: VideoSummaryItem[];
-  trafficSources?: SegmentItem[];
-  geographies?: SegmentItem[];
-  deviceTypes?: SegmentItem[];
-}
-
-export function InsightsHub({ activeTab }: { activeTab: InsightsTabKey }) {
-  const router = useRouter();
-
-  const [range, setRange] = useState<DateRangePreset>("28d");
-  const [advancedOpen, setAdvancedOpen] = useState(false);
-  const [advancedReport, setAdvancedReport] = useState<AdvancedReportId>("top_content_28d");
-  const [accountsList, setAccountsList] = useState<ConnectedAccountSummary[]>([]);
-  const [selectedAccountId, setSelectedAccountId] = useState<string>("");
-  const [liveRes, setLiveRes] = useState<LiveYouTubeInsightsResponse | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [selectedVideo, setSelectedVideo] = useState<VideoSummaryItem | null>(null);
-  const [videoDetail, setVideoDetail] = useState<SingleVideoInsightsResponse | null>(null);
-  const [videoDetailLoading, setVideoDetailLoading] = useState(false);
-
-  const selectedAccount = useMemo(
-    () => accountsList.find((a) => a.id === selectedAccountId) || accountsList[0] || null,
-    [accountsList, selectedAccountId]
-  );
-
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const res = await apiFetch<{ accounts?: ConnectedAccountSummary[] }>("/api/accounts");
-        if (!cancelled && Array.isArray(res.accounts) && res.accounts.length > 0) {
-          setAccountsList(res.accounts);
-          setSelectedAccountId((prev) => prev || res.accounts![0].id);
-        }
-      } catch {
-        // fallback to default YouTube insights
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  const loadLiveInsights = async (targetRange: DateRangePreset, targetAcc?: ConnectedAccountSummary | null) => {
-    setLoading(true);
-    const acc = targetAcc !== undefined ? targetAcc : selectedAccount;
-    const isMeta = acc && (acc.platform === "instagram" || acc.platform === "facebook");
-    const url = isMeta
-      ? `/api/meta/insights?accountId=${encodeURIComponent(acc.id)}&range=${encodeURIComponent(targetRange)}`
-      : `/api/youtube/insights?range=${encodeURIComponent(targetRange)}`;
-    try {
-      const res = await apiFetch<LiveYouTubeInsightsResponse>(url);
-      setLiveRes(res);
-    } catch {
-      setLiveRes({
-        connected: false,
-        notice: `Unable to fetch live ${isMeta ? acc.platform : "YouTube"} insights.`,
-      });
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    void loadLiveInsights(range, selectedAccount);
-  }, [range, selectedAccount?.id]);
-
-  useEffect(() => {
-    if (!selectedVideo) {
-      setVideoDetail(null);
-      return;
-    }
-    const platform = selectedVideo.platform || selectedAccount?.platform || "youtube";
-    if (platform !== "youtube") {
-      setVideoDetail(null);
-      return;
-    }
-    let cancelled = false;
-    setVideoDetailLoading(true);
-    apiFetch<SingleVideoInsightsResponse>(
-      `/api/youtube/video-insights?videoId=${encodeURIComponent(selectedVideo.id)}&range=${encodeURIComponent(range)}`
-    )
-      .then((res) => {
-        if (!cancelled) setVideoDetail(res);
-      })
-      .catch(() => {
-        if (!cancelled) setVideoDetail(null);
-      })
-      .finally(() => {
-        if (!cancelled) setVideoDetailLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [selectedVideo?.id, range, selectedAccount?.platform]);
-
-  const data: InsightsDataBundle = useMemo(() => {
-    const base = defaultInsightsAdapter.getInsights(range);
-    if (!liveRes?.connected || !liveRes.channel) return base;
-
-    const videos = liveRes.videos || [];
-    const sortedVideos = [...videos].sort((a, b) => b.views - a.views);
-    const shorts = sortedVideos.filter((v) => v.format === "short");
-    const longVideos = sortedVideos.filter((v) => v.format === "video");
-    const daily = liveRes.dailySeries || [];
-    const viewsSeries =
-      daily.length > 0
-        ? daily.map((d) => ({
-            date: d.date,
-            label: d.label,
-            value: d.value,
-            shorts: shorts.length > 0 && longVideos.length === 0 ? d.value : 0,
-            videos: longVideos.length > 0 || shorts.length === 0 ? d.value : 0,
-            posts: 0,
-          }))
-        : base.overview.viewsSeries;
-
-    const subsSeries =
-      daily.length > 0
-        ? daily.map((d) => ({ date: d.date, label: d.label, value: d.subsNet }))
-        : base.audience.subscribersSeries;
-
-    const totalSubsCurrent = liveRes.channel.totalSubscribers;
-    let runningSubDelta = daily.reduce((s, d) => s + d.subsNet, 0);
-    const subscriberGrowthSeries =
-      daily.length > 0
-        ? daily.map((d) => {
-            const val = Math.max(0, totalSubsCurrent - runningSubDelta);
-            runningSubDelta -= d.subsNet;
-            return { date: d.date, label: d.label, value: val };
-          })
-        : base.advanced.subscriberGrowth28d;
-
-    const totalViewsRange = liveRes.totals?.views ?? 0;
-    const totalWatchHours = liveRes.totals?.watchTimeHours ?? 0;
-    const totalSubsDelta = liveRes.totals?.subscribersDelta ?? 0;
-    const realtime48h = liveRes.totals?.realtime48hTotal ?? 0;
-    const realtime48hBars =
-      liveRes.realtime48hBars && liveRes.realtime48hBars.length > 0
-        ? liveRes.realtime48hBars
-        : base.overview.realtime48hBars;
-
-    const initials = liveRes.channel.name
-      .split(" ")
-      .map((w) => w[0])
-      .join("")
-      .slice(0, 2)
-      .toUpperCase();
-
-    const topGeo = liveRes.geographies?.[0];
-
-    const videoRows = sortedVideos.map((v) => ({
-      id: v.id,
-      label: v.title,
-      durationLabel: v.durationLabel,
-      publishDate: v.publishedAt,
-      thumbnailUrl: v.thumbnailUrl,
-      thumbGradient: v.thumbGradient,
-      views: v.views,
-      watchHours: v.watchHours,
-      subscribers: v.subscribersDelta,
-      impressions: 0,
-      ctrPct: 0,
-      live48hViews: v.live48hViews || v.views,
-      live60mViews: v.live60mViews || 0,
-    }));
-
-    return {
-      ...base,
-      channel: {
-        ...base.channel,
-        name: liveRes.channel.name,
-        handle: liveRes.channel.handle,
-        avatarInitials: initials || "YT",
-        avatarUrl: liveRes.channel.avatarUrl,
-        totalSubscribers: liveRes.channel.totalSubscribers,
-      },
-      overview: {
-        ...base.overview,
-        views: { value: totalViewsRange, delta: 0, usualMin: 0, usualMax: 0, unit: "count" },
-        watchTimeHours: {
-          value: totalWatchHours,
-          delta: 0,
-          usualMin: 0,
-          usualMax: 0,
-          unit: "hours",
-        },
-        subscribers: {
-          value: totalSubsDelta,
-          delta: 0,
-          usualMin: 0,
-          usualMax: 0,
-          unit: "signed",
-        },
-        viewsSeries,
-        realtime48hTotal: realtime48h,
-        realtime48hBars,
-        monthlyAudienceTotal: totalViewsRange,
-        monthlyAudienceSeries: viewsSeries,
-        watchedRightNow: sortedVideos.slice(0, 3),
-        recentVideo: videos[0]
-          ? { ...videos[0], windowLabel: `Published ${videos[0].publishedAt}` }
-          : base.overview.recentVideo,
-        topContent28d: sortedVideos.slice(0, 5),
-        howViewersFind: liveRes.trafficSources || [],
-        topDemographicsHeadline: topGeo ? `${topGeo.label} (${topGeo.pct}%)` : "No geography data yet",
-        topDemographicsSub: topGeo
-          ? "Top viewing region from YouTube Analytics"
-          : "Need more views in this range to break down regions.",
-      },
-      content: {
-        ...base.content,
-        allVideos: sortedVideos,
-        allViewsSeries: viewsSeries,
-        trafficSources: liveRes.trafficSources || [],
-        typicalViewsByFormat: [
-          ...(shorts.length > 0
-            ? [
-                {
-                  label: "Shorts",
-                  views: Math.round(shorts.reduce((s, v) => s + v.views, 0) / shorts.length),
-                  color: "#fafafa",
-                },
-              ]
-            : []),
-          ...(longVideos.length > 0
-            ? [
-                {
-                  label: "Videos",
-                  views: Math.round(longVideos.reduce((s, v) => s + v.views, 0) / longVideos.length),
-                  color: "#38bdf8",
-                },
-              ]
-            : []),
-        ],
-        shorts: {
-          ...base.content.shorts,
-          views: {
-            value: shorts.reduce((s, v) => s + v.views, 0),
-            delta: 0,
-            usualMin: 0,
-            usualMax: 0,
-            unit: "count",
-          },
-          viewsSeries: shorts.length > 0 ? viewsSeries : base.content.shorts.viewsSeries,
-          engagedViews: {
-            value: shorts.reduce((s, v) => s + v.engagedViews, 0),
-            delta: 0,
-            usualMin: 0,
-            usualMax: 0,
-            unit: "count",
-            spark: viewsSeries.slice(-14),
-          },
-          likes: {
-            value: shorts.reduce((s, v) => s + v.likes, 0),
-            delta: 0,
-            usualMin: 0,
-            usualMax: 0,
-            unit: "count",
-            spark: daily.slice(-14).map((d) => ({ date: d.date, label: d.label, value: d.likes })),
-          },
-          topShorts: shorts,
-        },
-      },
-      audience: {
-        ...base.audience,
-        monthlyAudienceTotal: totalViewsRange,
-        monthlyAudienceSeries: viewsSeries,
-        subscribersDelta: {
-          value: totalSubsDelta,
-          delta: 0,
-          usualMin: 0,
-          usualMax: 0,
-          unit: "signed",
-        },
-        subscribersSeries: subsSeries,
-        popularByBehavior: {
-          new: sortedVideos.slice(0, 3),
-          casual: sortedVideos.slice(0, 3),
-          regular: sortedVideos.slice(0, 3),
-        },
-        geographies: liveRes.geographies || [],
-        deviceTypes: liveRes.deviceTypes || [],
-      },
-      advanced: {
-        ...base.advanced,
-        subscriberGrowth28d: subscriberGrowthSeries,
-        byReport: {
-          ...base.advanced.byReport,
-          top_content_28d: videoRows,
-          realtime_performance: videoRows,
-          first_24h_performance: videoRows,
-          audience_size_growth: videoRows,
-          audience_retention: videoRows,
-          traffic_sources_28d: (liveRes.trafficSources || []).map((t) => ({
-            id: t.key,
-            label: t.label,
-            views: t.value || 0,
-            watchHours: 0,
-            subscribers: 0,
-            impressions: 0,
-            ctrPct: 0,
-          })),
-          top_geographies_28d: (liveRes.geographies || []).map((g) => ({
-            id: g.key,
-            label: g.label,
-            views: g.value || 0,
-            watchHours: 0,
-            subscribers: 0,
-            impressions: 0,
-            ctrPct: 0,
-          })),
-        },
-      },
-    };
-  }, [range, liveRes]);
-
-  const handleOpenAdvanced = (report: AdvancedReportId = "top_content_28d") => {
-    setAdvancedReport(report);
-    setAdvancedOpen(true);
-  };
-
+  videoNotice?: string;
+  error?: string;
+  connected?: boolean;
+  nextPage?: string;
+  videos?: Video[];
+  dailySeries?: TimeSeriesPoint[];
+  trafficSources?: Segment[];
+  geographies?: Segment[];
+  deviceTypes?: Segment[];
+  totals?: { views: number; watchTimeHours: number; subscribersDelta: number };
+};
+function Breakdown({ title, data }: { title: string; data?: Segment[] }) {
   return (
-    <div className="space-y-6">
-      <div className="border-b border-white/10 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            {data.channel.avatarUrl ? (
-              <img
-                src={data.channel.avatarUrl}
-                alt={data.channel.name}
-                referrerPolicy="no-referrer"
-                className="h-10 w-10 rounded-full object-cover border border-[#27272a] shrink-0"
-              />
-            ) : (
-              <div className="h-10 w-10 rounded-full bg-[#18181b] border border-[#3f3f46] flex items-center justify-center text-xs font-bold text-white shrink-0">
-                {data.channel.avatarInitials}
-              </div>
-            )}
-            <div>
-              <h1 className="font-display text-2xl font-bold tracking-tight">Channel insights</h1>
-              <p className="text-xs text-slate-400 mt-0.5">
-                {data.channel.name} · {data.channel.handle}
-                {loading ? ` · Syncing live ${selectedAccount?.platform || "YouTube"} data...` : ""}
-              </p>
+    <section className="panel">
+      <h2>{title}</h2>
+      {!data?.length ? (
+        <p>No breakdown available.</p>
+      ) : (
+        data.map((s, i) => (
+          <div key={i}>
+            <div className="row">
+              <span>{s.label}</span>
+              <b>{s.pct}%</b>
             </div>
+            <progress
+              className="w-full accent-[#6be0cb]"
+              max="100"
+              value={s.pct}
+            />
           </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => void loadLiveInsights(range, selectedAccount)}
-              disabled={loading}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-medium bg-white/[0.05] border border-white/15 text-white hover:bg-white/[0.1] transition disabled:opacity-50"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
-              Sync
-            </button>
-            <button
-              type="button"
-              onClick={() => handleOpenAdvanced("top_content_28d")}
-              className="btn-primary inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-semibold transition"
-            >
-              <SlidersHorizontal className="w-3.5 h-3.5" />
-              Advanced mode
-            </button>
-          </div>
-        </div>
-
-        {accountsList.length > 0 && (
-          <div className="flex flex-wrap items-center gap-2">
-            {accountsList.map((acc) => {
-              const active = (selectedAccount?.id || "") === acc.id;
-              const badgeColor =
-                acc.platform === "youtube"
-                  ? "bg-red-500/20 text-red-300"
-                  : acc.platform === "instagram"
-                    ? "bg-amber-500/20 text-amber-300"
-                    : "bg-sky-500/20 text-sky-300";
-              return (
-                <button
-                  key={acc.id}
-                  type="button"
-                  onClick={() => {
-                    setSelectedVideo(null);
-                    setSelectedAccountId(acc.id);
-                  }}
-                  className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium border transition ${
-                    active
-                      ? "bg-white text-[#09090b] border-white"
-                      : "bg-white/[0.04] text-slate-300 border-white/10 hover:bg-white/[0.09]"
-                  }`}
-                >
-                  <span
-                    className={`px-1.5 py-0.5 rounded text-[10px] uppercase font-semibold ${
-                      active ? "bg-black/10 text-[#09090b]" : badgeColor
-                    }`}
-                  >
-                    {acc.platform === "youtube" ? "YT" : acc.platform === "instagram" ? "IG" : "FB"}
-                  </span>
-                  <span className="truncate max-w-[160px]">{acc.displayName || acc.handle}</span>
-                </button>
-              );
-            })}
-          </div>
-        )}
-
-        {liveRes?.notice && (
-          <div className="rounded-xl bg-amber-500/10 border border-amber-500/30 px-4 py-3 text-xs text-amber-200 flex items-start gap-2.5">
-            <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-            <span>{liveRes.notice}</span>
-          </div>
-        )}
-
-        <nav aria-label="Channel insights sections" className="flex items-center gap-6 overflow-x-auto">
-          {TABS.map((t) => {
-            const active = t.key === activeTab;
-            return (
-              <Link
-                key={t.key}
-                href={`/analytics/${t.key}`}
-                className={`pb-3 text-sm font-medium whitespace-nowrap border-b-2 transition ${
-                  active
-                    ? "border-[#fafafa] text-white"
-                    : "border-transparent text-slate-400 hover:text-white"
-                }`}
-              >
-                {t.label}
-              </Link>
-            );
-          })}
-        </nav>
-      </div>
-
-      {activeTab === "hub_overview" && (
-        <OverviewTab
-          data={data}
-          live48hOffset={0}
-          liveSubOffset={0}
-          range={range}
-          onRangeChange={setRange}
-          onOpenAdvanced={handleOpenAdvanced}
-          onNavigateTab={(tab) => router.push(`/analytics/${tab}`)}
-          onSelectVideo={setSelectedVideo}
-        />
+        ))
       )}
-
-      {activeTab === "hub_content" && (
-        <ContentTab
-          data={data}
-          range={range}
-          onRangeChange={setRange}
-          onOpenAdvanced={handleOpenAdvanced}
-          onSelectVideo={setSelectedVideo}
-        />
-      )}
-
-      {activeTab === "hub_audience" && (
-        <AudienceTab
-          data={data}
-          range={range}
-          onRangeChange={setRange}
-          onOpenAdvanced={handleOpenAdvanced}
-        />
-      )}
-
-      <AdvancedModeOverlay
-        open={advancedOpen}
-        reportId={advancedReport}
-        onReportChange={setAdvancedReport}
-        range={range}
-        onRangeChange={setRange}
-        data={data}
-        live48hOffset={0}
-        liveSubOffset={0}
-        onClose={() => setAdvancedOpen(false)}
-      />
-
-      {selectedVideo && (
-        <div
-          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
-          onClick={() => setSelectedVideo(null)}
-        >
-          <div
-            className="w-full max-w-2xl max-h-[88vh] overflow-y-auto rounded-2xl bg-[#111113] border border-[#27272a] p-6 space-y-5 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
+    </section>
+  );
+}
+function download(rows: Video[]) {
+  const csv = [
+    ["Title", "Lifetime views", "Period views", "Published"],
+    ...rows.map((v) => [
+      v.title,
+      v.lifetimeViews ?? v.views,
+      v.lifetimeViews == null ? "" : v.views,
+      v.publishedAt,
+    ]),
+  ]
+    .map((row) =>
+      row
+        .map(
+          (v) =>
+            '"' +
+            String(v ?? "")
+              .replace(/^([\s]*[=+@-])/, "'$1")
+              .replaceAll('"', '""') +
+            '"',
+        )
+        .join(","),
+    )
+    .join("\r\n");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+  a.download = "studio-content.csv";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+export function InsightsHub({ activeTab }: { activeTab: InsightsTabKey }) {
+  const [accounts, A] = useState<ConnectedAccount[]>([]),
+    [id, I] = useState(""),
+    [range, R] = useState("28d"),
+    [report, S] = useState<Report>(),
+    [error, E] = useState(""),
+    [page, P] = useState(""),
+    [previous, H] = useState<string[]>([]),
+    [query, Q] = useState(""),
+    [video, V] = useState<Video>(),
+    [details, D] = useState<Report>(),
+    [version, B] = useState(0);
+  const account = accounts.find((a) => a.id === id),
+    yt = account?.platform === "youtube";
+  useEffect(() => {
+    R(localStorage.getItem("range") || "28d");
+    apiFetch<{ accounts: ConnectedAccount[] }>("/api/accounts")
+      .then((r) => {
+        A(r.accounts);
+        I(r.accounts[0]?.id || "");
+        if (!r.accounts.length) E("Connect an account to view insights.");
+      })
+      .catch((e) => E(e.message));
+  }, []);
+  useEffect(() => {
+    if (!id) return;
+    let active = true;
+    S(undefined);
+    E("");
+    V(undefined);
+    apiFetch<Report>(
+      "/api/" +
+        (yt ? "youtube" : "meta") +
+        "/insights?range=" +
+        range +
+        "&accountId=" +
+        encodeURIComponent(id) +
+        "&page=" +
+        encodeURIComponent(page),
+    )
+      .then((r) => {
+        if (active) S(r);
+      })
+      .catch((e) => {
+        if (active) E(e.message);
+      });
+    return () => {
+      active = false;
+    };
+  }, [id, range, page, version, yt]);
+  useEffect(() => {
+    D(undefined);
+    if (!video || !yt) return;
+    let active = true;
+    apiFetch<Report>(
+      "/api/youtube/video-insights?range=" +
+        range +
+        "&videoId=" +
+        encodeURIComponent(video.id),
+    )
+      .then((r) => {
+        if (active) D(r);
+      })
+      .catch((e) => {
+        if (active) D({ error: e.message });
+      });
+    return () => {
+      active = false;
+    };
+  }, [video, yt, range]);
+  const rows = (report?.videos || []).filter((v) =>
+    v.title.toLowerCase().includes(query.toLowerCase()),
+  );
+  const tabs = [
+    ["hub_overview", "Overview"],
+    ["hub_content", "Content"],
+    ["hub_audience", "Audience"],
+  ];
+  return (
+    <div className="stack">
+      <div className="row">
+        <h1>Insights</h1>
+        <label className="control">
+          Account
+          <select
+            value={id}
+            onChange={(e) => {
+              I(e.target.value);
+              P("");
+              H([]);
+            }}
           >
-            <div className="flex items-start justify-between gap-4">
-              <div className="flex items-start gap-3.5 min-w-0">
-                <div className="w-24 h-14 rounded-lg overflow-hidden bg-[#18181b] ring-1 ring-[#27272a] shrink-0">
-                  {selectedVideo.thumbnailUrl && (
-                    <img
-                      src={selectedVideo.thumbnailUrl}
-                      alt={selectedVideo.title}
-                      referrerPolicy="no-referrer"
-                      className="h-full w-full object-cover"
-                    />
+            {accounts.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.displayName} · {PLATFORM_META[a.platform].label}
+              </option>
+            ))}
+          </select>
+        </label>
+        {yt && (
+          <label className="control">
+            Reporting period
+            <select value={range} onChange={(e) => R(e.target.value)}>
+              {[7, 28, 90, 365].map((n) => (
+                <option key={n} value={n + "d"}>
+                  Last {n} days
+                </option>
+              ))}
+              <option value="lifetime">Lifetime</option>
+            </select>
+          </label>
+        )}
+        <button className="secondary" onClick={() => B(version + 1)}>
+          Refresh
+        </button>
+      </div>
+      <div className="row" style={{ justifyContent: "start" }}>
+        {tabs.map(([key, label]) => (
+          <a
+            key={key}
+            className={key === activeTab ? "action" : "secondary"}
+            href={"/analytics/" + key}
+          >
+            {label}
+          </a>
+        ))}
+      </div>
+      {error && <p role="alert">{error}</p>}
+      {!error && !report && <p>Loading reports…</p>}
+      {report?.notice && <p>{report.notice}</p>}
+      {report?.connected && (
+        <>
+          {activeTab === "hub_overview" && (
+            <>
+              <section className="panel">
+                <div className="row">
+                  <div>
+                    <p>
+                      {yt ? "Reported views" : "Total views on returned media"}
+                    </p>
+                    <b className="metric">
+                      {report.dailySeries?.length || !yt
+                        ? report.totals?.views.toLocaleString()
+                        : "—"}
+                    </b>
+                  </div>
+                  {yt && !!report.dailySeries?.length && (
+                    <>
+                      <div>
+                        <p>Watch hours</p>
+                        <b className="metric">
+                          {report.totals?.watchTimeHours.toFixed(1)}
+                        </b>
+                      </div>
+                      <div>
+                        <p>Net subscribers</p>
+                        <b className="metric">
+                          {report.totals?.subscribersDelta}
+                        </b>
+                      </div>
+                    </>
                   )}
                 </div>
-                <div className="min-w-0">
-                  <div className="text-xs font-medium text-[#a1a1aa]">
-                    Video Insights · {selectedVideo.durationLabel || selectedVideo.format}
-                  </div>
-                  <h3 className="text-base font-bold text-white leading-snug mt-0.5 break-words">
-                    {selectedVideo.title}
-                  </h3>
-                  <div className="text-xs text-slate-400 mt-1 flex flex-wrap items-center gap-2">
-                    <span>Published {selectedVideo.publishedAt}</span>
-                    {selectedVideo.permalink && (
-                      <a
-                        href={selectedVideo.permalink}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1 text-[#fafafa] hover:underline"
-                      >
-                        Open original <ExternalLink className="w-3 h-3" />
-                      </a>
-                    )}
-                  </div>
-                </div>
+                {yt && !!report.dailySeries?.length && (
+                  <TimeSeriesChart data={report.dailySeries} color="#6be0cb" />
+                )}
+                <small>
+                  {yt
+                    ? "Reporting can lag behind channel activity."
+                    : "Meta returns cumulative counts for recent media."}
+                </small>
+              </section>
+              <Breakdown
+                title={yt ? "Traffic sources" : "Content types"}
+                data={report.trafficSources}
+              />
+            </>
+          )}
+          {activeTab === "hub_audience" && (
+            <>
+              <section className="panel">
+                <p>Current followers / subscribers</p>
+                <b className="metric">{account?.followers.toLocaleString()}</b>
+              </section>
+              <div className="split">
+                <Breakdown title="Geography" data={report.geographies} />
+                <Breakdown title="Devices" data={report.deviceTypes} />
               </div>
-              <button
-                type="button"
-                onClick={() => setSelectedVideo(null)}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10"
-                aria-label="Close video insights"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              <div className="rounded-xl bg-[#18181b] border border-[#27272a] p-3.5">
-                <div className="text-[11px] text-[#a1a1aa]">Views</div>
-                <div className="text-xl font-bold font-mono-num mt-1">{fmtCompact(selectedVideo.views)}</div>
+            </>
+          )}
+          {activeTab === "hub_content" && (
+            <section className="panel">
+              <div className="row">
+                <label className="control">
+                  Search this page
+                  <input value={query} onChange={(e) => Q(e.target.value)} />
+                </label>
+                <button
+                  className="secondary"
+                  disabled={!rows.length}
+                  onClick={() => download(rows)}
+                >
+                  Export visible CSV
+                </button>
               </div>
-              <div className="rounded-xl bg-[#18181b] border border-[#27272a] p-3.5">
-                <div className="text-[11px] text-[#a1a1aa]">Likes</div>
-                <div className="text-xl font-bold font-mono-num mt-1">{fmtCompact(selectedVideo.likes)}</div>
-              </div>
-              <div className="rounded-xl bg-[#18181b] border border-[#27272a] p-3.5">
-                <div className="text-[11px] text-[#a1a1aa]">Comments</div>
-                <div className="text-xl font-bold font-mono-num mt-1">
-                  {fmtCompact(selectedVideo.comments ?? 0)}
-                </div>
-              </div>
-              {(selectedVideo.platform || selectedAccount?.platform) === "instagram" ? (
-                <div className="rounded-xl bg-[#18181b] border border-[#27272a] p-3.5">
-                  <div className="text-[11px] text-[#a1a1aa]">Reach</div>
-                  <div className="text-xl font-bold font-mono-num mt-1">
-                    {fmtCompact(selectedVideo.reach ?? selectedVideo.engagedViews)}
-                  </div>
-                </div>
-              ) : (
-                <div className="rounded-xl bg-[#18181b] border border-[#27272a] p-3.5">
-                  <div className="text-[11px] text-[#a1a1aa]">Watch time</div>
-                  <div className="text-xl font-bold font-mono-num mt-1">{selectedVideo.watchHours}h</div>
-                </div>
+              {yt && (
+                <small>
+                  Period views are available for up to 50 top videos. A dash
+                  means no report was returned.
+                </small>
               )}
-            </div>
-
-            {(selectedVideo.platform || selectedAccount?.platform) === "instagram" ? (
-              <div className="grid grid-cols-3 gap-3">
-                <div className="rounded-xl bg-[#18181b] border border-[#27272a] p-3">
-                  <div className="text-[11px] text-[#a1a1aa]">Shares</div>
-                  <div className="text-lg font-semibold font-mono-num mt-0.5">
-                    {fmtCompact(selectedVideo.shares ?? 0)}
-                  </div>
-                </div>
-                <div className="rounded-xl bg-[#18181b] border border-[#27272a] p-3">
-                  <div className="text-[11px] text-[#a1a1aa]">Saved</div>
-                  <div className="text-lg font-semibold font-mono-num mt-0.5">
-                    {fmtCompact(selectedVideo.saved ?? 0)}
-                  </div>
-                </div>
-                <div className="rounded-xl bg-[#18181b] border border-[#27272a] p-3">
-                  <div className="text-[11px] text-[#a1a1aa]">Engagement rate</div>
-                  <div className="text-lg font-semibold font-mono-num mt-0.5">{selectedVideo.avgViewPct}%</div>
-                </div>
-              </div>
-            ) : (
-              <div className="space-y-4">
-                <div className="grid grid-cols-2 gap-3">
-                  <div className="rounded-xl bg-[#18181b] border border-[#27272a] p-3">
-                    <div className="text-[11px] text-[#a1a1aa]">Average % viewed</div>
-                    <div className="text-lg font-semibold font-mono-num mt-0.5">{selectedVideo.avgViewPct}%</div>
-                  </div>
-                  <div className="rounded-xl bg-[#18181b] border border-[#27272a] p-3">
-                    <div className="text-[11px] text-[#a1a1aa]">Subscribers gained</div>
-                    <div className="text-lg font-semibold font-mono-num mt-0.5">
-                      +{fmtCompact(selectedVideo.subscribersDelta)}
+              {report.videoNotice && <p>{report.videoNotice}</p>}
+              {!rows.length && <p>No matching content.</p>}
+              {rows.map((v) => (
+                <div className="entry stack" key={v.id}>
+                  <button
+                    className="row text-left"
+                    onClick={() => V(video === v ? undefined : v)}
+                    aria-expanded={video === v}
+                  >
+                    {v.thumbnailUrl && (
+                      <img
+                        width="94"
+                        className="rounded-lg"
+                        alt=""
+                        src={v.thumbnailUrl}
+                        referrerPolicy="no-referrer"
+                      />
+                    )}
+                    <span className="flex-1 min-w-32">
+                      <b>{v.title}</b>
+                      <br />
+                      <small>{v.publishedAt}</small>
+                    </span>
+                    <span>
+                      {yt && (
+                        <>
+                          {v.views?.toLocaleString() ?? "—"} period
+                          <br />
+                        </>
+                      )}
+                      <small>
+                        {(v.lifetimeViews ?? v.views)?.toLocaleString()}{" "}
+                        lifetime
+                      </small>
+                    </span>
+                  </button>
+                  {video === v && (
+                    <div className="stack">
+                      {v.permalink?.startsWith("https://") && (
+                        <p>
+                          <a
+                            target="_blank"
+                            rel="noreferrer"
+                            href={v.permalink}
+                          >
+                            Open on platform
+                          </a>
+                        </p>
+                      )}
+                      {yt &&
+                        (details?.error ? (
+                          <p>{details.error}</p>
+                        ) : details?.dailySeries?.length ? (
+                          <>
+                            <TimeSeriesChart
+                              data={details.dailySeries}
+                              color="#a7b6ff"
+                            />
+                            <Breakdown
+                              title="Video traffic"
+                              data={details.trafficSources}
+                            />
+                          </>
+                        ) : (
+                          <p>
+                            {details
+                              ? "No report for this period."
+                              : "Loading video…"}
+                          </p>
+                        ))}
                     </div>
-                  </div>
-                </div>
-
-                <div className="rounded-xl bg-[#18181b] border border-[#27272a] p-4 space-y-3">
-                  <div className="text-xs font-semibold text-[#fafafa]">
-                    Daily views ({data.rangeLabel})
-                  </div>
-                  {videoDetailLoading ? (
-                    <div className="text-xs text-[#a1a1aa] py-6 text-center">Loading video analytics...</div>
-                  ) : videoDetail?.dailySeries && videoDetail.dailySeries.length > 0 ? (
-                    <TimeSeriesChart
-                      data={videoDetail.dailySeries}
-                      height={160}
-                      ariaLabel="Single video daily views"
-                    />
-                  ) : (
-                    <div className="text-xs text-[#a1a1aa] py-4">No daily view breakdown available for this range.</div>
                   )}
                 </div>
-
-                {videoDetail?.trafficSources && videoDetail.trafficSources.length > 0 && (
-                  <div className="rounded-xl bg-[#18181b] border border-[#27272a] p-4 space-y-3">
-                    <div className="text-xs font-semibold text-[#fafafa]">How viewers found this video</div>
-                    <ProportionBar items={videoDetail.trafficSources} />
-                  </div>
+              ))}
+              <div className="row">
+                {previous.length > 0 && (
+                  <button
+                    className="secondary"
+                    onClick={() => {
+                      P(previous.at(-1)!);
+                      H(previous.slice(0, -1));
+                    }}
+                  >
+                    Previous uploads
+                  </button>
+                )}
+                {report.nextPage && (
+                  <button
+                    className="secondary"
+                    onClick={() => {
+                      H([...previous, page]);
+                      P(report.nextPage!);
+                    }}
+                  >
+                    Older uploads
+                  </button>
                 )}
               </div>
-            )}
-          </div>
-        </div>
+            </section>
+          )}
+        </>
       )}
     </div>
   );

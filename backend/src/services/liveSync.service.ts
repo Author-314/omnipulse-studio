@@ -117,8 +117,9 @@ export class LiveSyncService {
 
     for (const item of this.repo.getSnapshot().schedules) {
       if (item.status === "scheduled" && new Date(item.scheduledAt).getTime() <= now.getTime()) {
-        item.status = "published";
-        item.publishedAt = iso;
+        // This demo has no provider transport. Never report a successful delivery.
+        item.status = "failed";
+        delete item.publishedAt;
         item.updatedAt = iso;
       }
     }
@@ -230,3 +231,4 @@ export class LiveSyncService {
     };
   }
 }
+

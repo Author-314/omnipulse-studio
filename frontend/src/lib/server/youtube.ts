@@ -4,39 +4,48 @@ import type { ConnectedAccount, LiveTrackingStats, Platform } from "./types";
 
 export async function queryYouTubeAnalytics(
   accessToken: string,
-  params: Record<string, string>
+  params: Record<string, string>,
 ): Promise<{ rows: (string | number)[][]; error?: string }> {
-  const qs = new URLSearchParams({ ids: "channel==MINE", ...params }).toString();
+  const qs = new URLSearchParams({
+    ids: "channel==MINE",
+    ...params,
+  }).toString();
   try {
     const res = await fetchWithTimeout(
       `https://youtubeanalytics.googleapis.com/v2/reports?${qs}`,
       { headers: { Authorization: `Bearer ${accessToken}` } },
-      7000
+      7000,
     );
     if (!res.ok) {
-      const errJson = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
+      const errJson = (await res.json().catch(() => ({}))) as {
+        error?: { message?: string };
+      };
       return {
         rows: [],
-        error: errJson?.error?.message || `YouTube Analytics API HTTP ${res.status}`,
+        error:
+          errJson?.error?.message || `YouTube Analytics API HTTP ${res.status}`,
       };
     }
     const json = (await res.json()) as { rows?: (string | number)[][] };
     return { rows: json.rows || [] };
   } catch (e) {
-    return { rows: [], error: e instanceof Error ? e.message : "Analytics fetch failed" };
+    return {
+      rows: [],
+      error: e instanceof Error ? e.message : "Analytics fetch failed",
+    };
   }
 }
 
 export async function fetchRealYouTubeChannels(
   accessToken: string,
-  existing: ConnectedAccount[]
+  existing: ConnectedAccount[],
 ): Promise<{ accounts: ConnectedAccount[]; synced: boolean; error?: string }> {
   const accounts = [...existing];
   try {
     const ytRes = await fetchWithTimeout(
       "https://www.googleapis.com/youtube/v3/channels?part=snippet,statistics&mine=true",
       { headers: { Authorization: `Bearer ${accessToken}` } },
-      7000
+      7000,
     );
     if (!ytRes.ok) {
       const errJson = (await ytRes.json().catch(() => ({}))) as {
@@ -78,21 +87,6 @@ export async function fetchRealYouTubeChannels(
       };
     }
 
-    // YouTube Analytics API has a 24-48h reporting lag; query last 7 days and sum latest 2 available days
-    let recent48hViews = 0;
-    const recentReport = await queryYouTubeAnalytics(accessToken, {
-      startDate: isoDateDaysAgo(7),
-      endDate: isoDateDaysAgo(0),
-      dimensions: "day",
-      metrics: "views",
-      sort: "day",
-    });
-    if (recentReport.rows.length > 0) {
-      recent48hViews = recentReport.rows
-        .slice(-2)
-        .reduce((sum, r) => sum + Number(r[1] || 0), 0);
-    }
-
     const nowIso = new Date().toISOString();
     for (const ch of items) {
       if (!ch.id) continue;
@@ -108,7 +102,9 @@ export async function fetchRealYouTubeChannels(
       const updatedAcc: ConnectedAccount = {
         id: idx >= 0 ? accounts[idx].id : `acc_yt_${ch.id.slice(0, 10)}`,
         platform: "youtube",
-        handle: ch.snippet?.customUrl || `@${(ch.snippet?.title || "channel").replace(/\s+/g, "")}`,
+        handle:
+          ch.snippet?.customUrl ||
+          `@${(ch.snippet?.title || "channel").replace(/\s+/g, "")}`,
         displayName: ch.snippet?.title || "YouTube Channel",
         externalId: ch.id,
         avatarUrl,
@@ -116,8 +112,8 @@ export async function fetchRealYouTubeChannels(
         followers,
         totalViews,
         videoCount,
-        viewsLast48h: recent48hViews,
-        liveViewsPerMin: recent48hViews > 0 ? Number((recent48hViews / 2880).toFixed(2)) : 0,
+        viewsLast48h: idx >= 0 ? accounts[idx].viewsLast48h : 0,
+        liveViewsPerMin: idx >= 0 ? accounts[idx].liveViewsPerMin : 0,
         engagementRatePct: 0,
         permissions: ["upload", "edit", "delete", "analytics"],
         lastSyncedAt: nowIso,
@@ -142,7 +138,13 @@ export async function fetchRealYouTubeChannels(
 export function buildPulse(
   accounts: ConnectedAccount[],
   accountId = "all",
-  dailyVelocity: Array<{ label: string; youtube: number; instagram: number; facebook: number; total: number }> = [],
+  dailyVelocity: Array<{
+    label: string;
+    youtube: number;
+    instagram: number;
+    facebook: number;
+    total: number;
+  }> = [],
   realSources: Array<{
     key: string;
     label: string;
@@ -153,15 +155,18 @@ export function buildPulse(
     avgDurationSec: number;
     color: string;
   }> = [],
-  liveTracking?: LiveTrackingStats
+  liveTracking?: LiveTrackingStats,
 ) {
   const filtered =
     accountId && accountId !== "all"
       ? accounts.filter((a) => a.id === accountId)
       : accounts;
-  const active = filtered.length > 0 ? filtered : accounts;
+  const active = filtered.filter((a) => a.status === "live");
 
-  const byPlatform: Record<Platform, { views48h: number; totalViews: number; delta: number; accounts: number }> = {
+  const byPlatform: Record<
+    Platform,
+    { views48h: number; totalViews: number; delta: number; accounts: number }
+  > = {
     youtube: { views48h: 0, totalViews: 0, delta: 0, accounts: 0 },
     instagram: { views48h: 0, totalViews: 0, delta: 0, accounts: 0 },
     facebook: { views48h: 0, totalViews: 0, delta: 0, accounts: 0 },
@@ -181,71 +186,6 @@ export function buildPulse(
   }
 
   const now = Date.now();
-  const buckets60m = Array.from({ length: 12 }, (_, idx) => {
-    const minsAgo = (11 - idx) * 5;
-    const yt = byPlatform.youtube.views48h > 0 ? Math.round(byPlatform.youtube.views48h / 576) : 0;
-    const ig = byPlatform.instagram.views48h > 0 ? Math.round(byPlatform.instagram.views48h / 576) : 0;
-    const fb = byPlatform.facebook.views48h > 0 ? Math.round(byPlatform.facebook.views48h / 576) : 0;
-    return {
-      label: minsAgo === 0 ? "Now" : `-${minsAgo}m`,
-      youtube: yt,
-      instagram: ig,
-      facebook: fb,
-      total: yt + ig + fb,
-    };
-  });
-
-  const liveSources =
-    totalLiveViews48h > 0
-      ? ([
-          byPlatform.youtube.views48h > 0
-            ? {
-                key: "yt_channel",
-                label: "YouTube Channel & Shorts",
-                platform: "youtube" as Platform,
-                views: byPlatform.youtube.views48h,
-                liveDelta: byPlatform.youtube.delta,
-                sharePct: Math.round((byPlatform.youtube.views48h / totalLiveViews48h) * 100),
-                avgDurationSec: 0,
-                color: "#ff3b5c",
-              }
-            : null,
-          byPlatform.instagram.views48h > 0
-            ? {
-                key: "ig_reels",
-                label: "Instagram Reels & Profile",
-                platform: "instagram" as Platform,
-                views: byPlatform.instagram.views48h,
-                liveDelta: byPlatform.instagram.delta,
-                sharePct: Math.round((byPlatform.instagram.views48h / totalLiveViews48h) * 100),
-                avgDurationSec: 0,
-                color: "#f97316",
-              }
-            : null,
-          byPlatform.facebook.views48h > 0
-            ? {
-                key: "fb_page",
-                label: "Facebook Page & Reels",
-                platform: "facebook" as Platform,
-                views: byPlatform.facebook.views48h,
-                liveDelta: byPlatform.facebook.delta,
-                sharePct: Math.round((byPlatform.facebook.views48h / totalLiveViews48h) * 100),
-                avgDurationSec: 0,
-                color: "#38bdf8",
-              }
-            : null,
-        ].filter(Boolean) as Array<{
-          key: string;
-          label: string;
-          platform: Platform;
-          views: number;
-          liveDelta: number;
-          sharePct: number;
-          avgDurationSec: number;
-          color: string;
-        }>)
-      : [];
-
   const emptyBuckets = Array.from({ length: 12 }, (_, idx) => {
     const minsAgo = (11 - idx) * 5;
     return {
@@ -279,7 +219,7 @@ export function buildPulse(
       viewsPerSec: 0,
       buckets60m: emptyBuckets,
     },
-    liveSources: realSources.length > 0 ? realSources : liveSources,
+    liveSources: realSources,
     activeAccounts: accounts,
   };
 }

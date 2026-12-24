@@ -38,7 +38,7 @@ const createScheduleSchema = z.object({
     .trim()
     .optional()
     .refine((v) => !v || isSafeHttpsUrl(v), "thumbnailUrl must be a public https:// URL"),
-  scheduledAt: z.string().datetime(),
+  scheduledAt: z.string().datetime().refine(value => Date.parse(value) > Date.now(), "Select a future date"),
   timezone: z.string().trim().min(2).max(60).default("Asia/Kolkata"),
   status: z.enum(["draft", "scheduled"]).default("scheduled"),
 });
@@ -47,8 +47,8 @@ const updateScheduleSchema = z.object({
   title: z.string().trim().min(2).max(140).optional(),
   caption: z.string().trim().max(2200).optional(),
   hashtags: z.string().trim().max(400).optional(),
-  scheduledAt: z.string().datetime().optional(),
-  status: z.enum(["draft", "scheduled", "published", "failed"]).optional(),
+  scheduledAt: z.string().datetime().refine(value => Date.parse(value) > Date.now(), "Select a future date").optional(),
+  status: z.enum(["draft", "scheduled"]).optional(),
 });
 
 export function createStudioRouter(deps: {
@@ -127,7 +127,7 @@ export function createStudioRouter(deps: {
       const accounts = body.accountIds
         .map((id) => deps.repo.findAccount(id))
         .filter((a): a is NonNullable<typeof a> => Boolean(a));
-      if (accounts.length === 0) {
+      if (accounts.length === 0 || accounts.length !== body.accountIds.length || accounts.some(a => a.status === "paused")) {
         throw new ValidationError("Select at least one valid connected account");
       }
       const platforms = [...new Set(accounts.map((a) => a.platform))] as Platform[];
@@ -153,17 +153,8 @@ export function createStudioRouter(deps: {
     }
   });
 
-  router.post("/schedules/:id/publish", (req, res, next) => {
-    try {
-      const updated = deps.repo.updateSchedule(req.params.id, {
-        status: "published",
-        publishedAt: new Date().toISOString(),
-      });
-      if (!updated) throw new NotFoundError("Scheduled item not found");
-      res.json({ schedule: updated });
-    } catch (err) {
-      next(err);
-    }
+  router.post("/schedules/:id/publish", (_req,res) => {
+    res.status(501).json({error:"Publishing requires the Next.js studio queue."});
   });
 
   router.delete("/schedules/:id", (req, res, next) => {
@@ -205,3 +196,5 @@ export function createStudioRouter(deps: {
 
   return router;
 }
+
+
