@@ -7,11 +7,11 @@ import type { TimeSeriesPoint } from "@/lib/insights/types";
 
 export function ProcessingClockHint({ days = 2 }: { days?: number }) {
   return (
-    <span className="relative group inline-flex items-center text-[#71717a] hover:text-[#fafafa]" tabIndex={0}>
+    <span className="relative group inline-flex items-center text-[#52637b] hover:text-[#172033]" tabIndex={0}>
       <Clock className="w-3.5 h-3.5" />
       <span
         role="tooltip"
-        className="pointer-events-none opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity absolute right-0 bottom-full mb-2 whitespace-nowrap rounded-md bg-[#18181b] border border-[#3f3f46] px-2.5 py-1.5 text-[11px] text-[#d4d4d8] shadow-xl z-30"
+        className="pointer-events-none opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity absolute right-0 bottom-full mb-2 whitespace-nowrap rounded-md bg-[#edf2fb] border border-[#909eb5] px-2.5 py-1.5 text-[11px] text-[#273451] shadow-xl z-30"
       >
         {days} days of data still processing
       </span>
@@ -22,7 +22,7 @@ export function ProcessingClockHint({ days = 2 }: { days?: number }) {
 export function TimeSeriesChart({
   data,
   height = 190,
-  color = "#fafafa",
+  color = "#172033",
   showPublishBadges = false,
   showMultiFormat = false,
   compact = false,
@@ -97,7 +97,7 @@ export function TimeSeriesChart({
         setActiveIdx(null);
         setHoverPublishIdx(null);
       }}
-      className="relative w-full select-none outline-none focus-visible:ring-1 focus-visible:ring-[#fafafa] rounded-lg"
+      className="relative w-full select-none outline-none focus-visible:ring-1 focus-visible:ring-[#172033] rounded-lg"
     >
       <svg
         viewBox={`0 0 ${width} ${height}`}
@@ -120,12 +120,12 @@ export function TimeSeriesChart({
           const y = yOf(t);
           return (
             <g key={i}>
-              <line x1={padLeft} y1={y} x2={padLeft + plotW} y2={y} stroke="#27272a" strokeWidth="1" />
+              <line x1={padLeft} y1={y} x2={padLeft + plotW} y2={y} stroke="#dce1eb" strokeWidth="1" />
               <text
                 x={width - 4}
                 y={y + 3}
                 textAnchor="end"
-                fill="#71717a"
+                fill="#52637b"
                 fontSize={compact ? 9 : 10}
                 className="tabular-nums"
               >
@@ -147,9 +147,9 @@ export function TimeSeriesChart({
 
         {showMultiFormat ? (
           <>
-            <path d={toPath((d) => d.shorts ?? 0)} fill="none" stroke="#fafafa" strokeWidth="2.2" />
+            <path d={toPath((d) => d.shorts ?? 0)} fill="none" stroke="#172033" strokeWidth="2.2" />
             <path d={toPath((d) => d.videos ?? 0)} fill="none" stroke="#38bdf8" strokeWidth="2" />
-            <path d={toPath((d) => d.posts ?? 0)} fill="none" stroke="#a1a1aa" strokeWidth="1.6" strokeDasharray="3 3" />
+            <path d={toPath((d) => d.posts ?? 0)} fill="none" stroke="#465570" strokeWidth="1.6" strokeDasharray="3 3" />
           </>
         ) : (
           <path d={toPath((d) => d.value)} fill="none" stroke={color} strokeWidth={compact ? 1.8 : 2.2} />
@@ -162,10 +162,10 @@ export function TimeSeriesChart({
               y1={padTop}
               x2={xOf(activeIdx)}
               y2={padTop + plotH}
-              stroke="#3f3f46"
+              stroke="#909eb5"
               strokeDasharray="3 3"
             />
-            <circle cx={xOf(activeIdx)} cy={yOf(activePoint.value)} r={compact ? 3 : 4} fill={color} stroke="#09090b" strokeWidth="2" />
+            <circle cx={xOf(activeIdx)} cy={yOf(activePoint.value)} r={compact ? 3 : 4} fill={color} stroke="#f6f8fc" strokeWidth="2" />
           </g>
         )}
 
@@ -180,8 +180,8 @@ export function TimeSeriesChart({
                 onMouseEnter={() => setHoverPublishIdx(i)}
                 onMouseLeave={() => setHoverPublishIdx(null)}
               >
-                <rect width="16" height="14" rx="3" fill="#18181b" stroke="#3f3f46" />
-                <text x="8" y="10.5" textAnchor="middle" fill="#fafafa" fontSize="9" fontWeight="600">
+                <rect width="16" height="14" rx="3" fill="#edf2fb" stroke="#909eb5" />
+                <text x="8" y="10.5" textAnchor="middle" fill="#172033" fontSize="9" fontWeight="600">
                   {d.publishedCount}
                 </text>
               </g>
@@ -190,10 +190,10 @@ export function TimeSeriesChart({
 
         {!compact && (
           <>
-            <text x={padLeft} y={height - 4} fill="#71717a" fontSize="10">
+            <text x={padLeft} y={height - 4} fill="#52637b" fontSize="10">
               {data[0].label}
             </text>
-            <text x={padLeft + plotW} y={height - 4} textAnchor="end" fill="#71717a" fontSize="10">
+            <text x={padLeft + plotW} y={height - 4} textAnchor="end" fill="#52637b" fontSize="10">
               {data[data.length - 1].label}
             </text>
           </>
@@ -202,23 +202,23 @@ export function TimeSeriesChart({
 
       {activePoint && activeIdx !== null && !compact && (
         <div
-          className="pointer-events-none absolute top-2 z-20 rounded-lg bg-[#18181b] border border-[#3f3f46] px-3 py-2 text-xs shadow-xl"
+          className="pointer-events-none absolute top-2 z-20 rounded-lg bg-[#edf2fb] border border-[#909eb5] px-3 py-2 text-xs shadow-xl"
           style={{
             left: `${Math.min(72, Math.max(4, (activeIdx / Math.max(1, data.length - 1)) * 78))}%`,
           }}
         >
-          <div className="text-[#a1a1aa] text-[11px]">{activePoint.label}</div>
+          <div className="text-[#465570] text-[11px]">{activePoint.label}</div>
           {showMultiFormat ? (
             <div className="mt-1 space-y-0.5 tabular-nums">
-              <div className="text-[#fafafa]">Shorts: {(activePoint.shorts ?? 0).toLocaleString()}</div>
+              <div className="text-[#172033]">Shorts: {(activePoint.shorts ?? 0).toLocaleString()}</div>
               <div className="text-[#38bdf8]">Videos: {(activePoint.videos ?? 0).toLocaleString()}</div>
-              <div className="text-[#a1a1aa]">Posts: {(activePoint.posts ?? 0).toLocaleString()}</div>
+              <div className="text-[#465570]">Posts: {(activePoint.posts ?? 0).toLocaleString()}</div>
             </div>
           ) : (
-            <div className="font-semibold text-sm tabular-nums text-[#fafafa] mt-0.5">
+            <div className="font-semibold text-sm tabular-nums text-[#172033] mt-0.5">
               {activePoint.value.toLocaleString()}
               {activePoint.isProcessing && (
-                <span className="ml-1.5 text-[10px] font-normal text-[#a1a1aa]">(processing)</span>
+                <span className="ml-1.5 text-[10px] font-normal text-[#465570]">(processing)</span>
               )}
             </div>
           )}
@@ -226,12 +226,12 @@ export function TimeSeriesChart({
       )}
 
       {pubPoint && hoverPublishIdx !== null && (
-        <div className="pointer-events-none absolute bottom-10 left-1/2 -translate-x-1/2 z-30 rounded-lg bg-[#18181b] border border-[#3f3f46] px-3 py-2 text-xs shadow-xl max-w-xs">
-          <div className="font-medium text-[#fafafa]">
+        <div className="pointer-events-none absolute bottom-10 left-1/2 -translate-x-1/2 z-30 rounded-lg bg-[#edf2fb] border border-[#909eb5] px-3 py-2 text-xs shadow-xl max-w-xs">
+          <div className="font-medium text-[#172033]">
             {pubPoint.publishedCount} published on {pubPoint.label}
           </div>
           {pubPoint.publishedTitles?.map((t, idx) => (
-            <div key={idx} className="text-[#a1a1aa] truncate mt-0.5">
+            <div key={idx} className="text-[#465570] truncate mt-0.5">
               • {t}
             </div>
           ))}

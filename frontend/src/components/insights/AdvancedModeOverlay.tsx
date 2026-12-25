@@ -369,7 +369,7 @@ export function AdvancedModeOverlay({
                     value={filterText}
                     onChange={(e) => setFilterText(e.target.value)}
                     placeholder="Filter rows..."
-                    className="w-full bg-transparent text-white placeholder:text-slate-500 focus:outline-none"
+                    className="w-full bg-transparent text-white placeholder:text-slate-500"
                   />
                 </div>
               </div>

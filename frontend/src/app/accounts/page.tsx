@@ -179,10 +179,10 @@ export default function AccountsPage() {
     <div className="space-y-6">
       <header className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-[#fafafa]">
+          <h1 className="text-2xl font-semibold tracking-tight text-[#172033]">
             Connected accounts
           </h1>
-          <p className="text-sm text-[#b3bfd7] mt-1">
+          <p className="text-sm text-[#465570] mt-1">
             Official OAuth connections syncing real channel and page metrics.
           </p>
         </div>
@@ -214,14 +214,14 @@ export default function AccountsPage() {
       </header>
 
       {successMsg && (
-        <div className="rounded-lg bg-[#6be0cb]/10 border border-[#6be0cb]/30 px-4 py-3 text-xs text-[#d4d4d8] flex items-center gap-2.5">
-          <CheckCircle2 className="w-4 h-4 text-[#6be0cb] shrink-0" />
+        <div className="rounded-lg bg-[#087051]/10 border border-[#087051]/30 px-4 py-3 text-xs text-[#273451] flex items-center gap-2.5">
+          <CheckCircle2 className="w-4 h-4 text-[#087051] shrink-0" />
           <span>{successMsg}</span>
         </div>
       )}
 
       {ytNotice && (
-        <div className="rounded-lg bg-amber-500/10 border border-amber-500/30 px-4 py-3 text-xs text-amber-200 flex items-start gap-2.5 leading-relaxed">
+        <div className="rounded-lg bg-amber-500/10 border border-amber-500/30 px-4 py-3 text-xs text-amber-800 flex items-start gap-2.5 leading-relaxed">
           <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
           <span>
             <strong className="font-medium text-amber-100">Sync notice:</strong>{" "}
@@ -233,7 +233,7 @@ export default function AccountsPage() {
       {(oauthError || error) && (
         <div className="rounded-lg bg-rose-500/10 border border-rose-500/30 px-4 py-3 text-xs text-rose-200 flex items-start justify-between gap-2.5">
           <div className="flex items-start gap-2.5">
-            <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+            <AlertCircle className="w-4 h-4 text-rose-700 shrink-0 mt-0.5" />
             <span>{oauthError || error}</span>
           </div>
           <button
@@ -242,7 +242,7 @@ export default function AccountsPage() {
               setOauthError("");
               setError("");
             }}
-            className="text-rose-300 hover:text-white shrink-0"
+            className="text-rose-800 hover:text-white shrink-0"
             aria-label="Dismiss error"
           >
             <X className="w-3.5 h-3.5" />
@@ -255,16 +255,16 @@ export default function AccountsPage() {
           {[0, 1].map((i) => (
             <div
               key={i}
-              className="studio-card p-5 h-44 animate-pulse bg-[#141c32]"
+              className="studio-card p-5 h-44 animate-pulse bg-[#ffffff]"
             />
           ))}
         </div>
       ) : accounts.length === 0 ? (
         <div className="studio-card p-10 text-center space-y-3">
-          <div className="text-base font-medium text-[#fafafa]">
+          <div className="text-base font-medium text-[#172033]">
             No connected accounts yet
           </div>
-          <p className="text-xs text-[#b3bfd7] max-w-md mx-auto leading-relaxed">
+          <p className="text-xs text-[#465570] max-w-md mx-auto leading-relaxed">
             Connect YouTube, Instagram, or Facebook via official OAuth to pull
             live channel views and insights.
           </p>
@@ -295,7 +295,7 @@ export default function AccountsPage() {
                     <img
                       src={acc.avatarUrl}
                       alt={acc.displayName}
-                      className="w-10 h-10 rounded-full object-cover border border-[#2a3854] shrink-0"
+                      className="w-10 h-10 rounded-full object-cover border border-[#dce1eb] shrink-0"
                     />
                   )}
                   <div className="min-w-0">
@@ -310,19 +310,19 @@ export default function AccountsPage() {
                         {PLATFORM_META[acc.platform].label}
                       </span>
                       {acc.permissions && acc.permissions.length > 0 && (
-                        <span className="text-[11px] px-2 py-0.5 rounded-full bg-[#1c2742] border border-[#2a3854] text-[#b3bfd7]">
+                        <span className="text-[11px] px-2 py-0.5 rounded-full bg-[#e7efff] border border-[#dce1eb] text-[#465570]">
                           {acc.platform === "youtube"
                             ? "Analytics + Publish"
                             : "Insights + Publish"}
                         </span>
                       )}
                     </div>
-                    <h2 className="text-base font-medium text-[#fafafa] mt-1.5 truncate">
+                    <h2 className="text-base font-medium text-[#172033] mt-1.5 truncate">
                       {acc.displayName}
                     </h2>
-                    <div className="text-xs text-[#b3bfd7] truncate">
+                    <div className="text-xs text-[#465570] truncate">
                       {acc.handle} ·{" "}
-                      <span className="font-mono-num text-[#99a8c5]">
+                      <span className="font-mono-num text-[#52637b]">
                         {acc.externalId}
                       </span>
                     </div>
@@ -344,13 +344,13 @@ export default function AccountsPage() {
                       }
                       await load();
                     }}
-                    className="p-2 rounded-md border border-[#2a3854] bg-[#1c2742] hover:border-[#455472] text-[#d4d4d8] transition-colors"
+                    className="p-2 rounded-md border border-[#dce1eb] bg-[#e7efff] hover:border-[#909eb5] text-[#273451] transition-colors"
                     title={
                       acc.status === "paused" ? "Resume sync" : "Pause sync"
                     }
                   >
                     {acc.status === "paused" ? (
-                      <Play className="w-3.5 h-3.5 text-[#6be0cb]" />
+                      <Play className="w-3.5 h-3.5 text-[#087051]" />
                     ) : (
                       <Pause className="w-3.5 h-3.5" />
                     )}
@@ -373,7 +373,7 @@ export default function AccountsPage() {
                       }
                       await load();
                     }}
-                    className="p-2 rounded-md border border-[#2a3854] bg-[#1c2742] text-rose-400 hover:border-rose-500/40 hover:bg-rose-500/10 transition-colors"
+                    className="p-2 rounded-md border border-[#dce1eb] bg-[#e7efff] text-rose-700 hover:border-rose-500/40 hover:bg-rose-500/10 transition-colors"
                     title="Remove account"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
@@ -381,34 +381,34 @@ export default function AccountsPage() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-4 gap-3 pt-3.5 border-t border-[#2a3854] text-xs font-mono-num">
+              <div className="grid grid-cols-4 gap-3 pt-3.5 border-t border-[#dce1eb] text-xs font-mono-num">
                 <div>
-                  <div className="text-[#fafafa] font-medium text-sm">
+                  <div className="text-[#172033] font-medium text-sm">
                     {fmtCompact(acc.followers)}
                   </div>
-                  <span className="text-[#99a8c5]">
+                  <span className="text-[#52637b]">
                     {acc.platform === "youtube" ? "Subscribers" : "Followers"}
                   </span>
                 </div>
                 <div>
-                  <div className="text-[#fafafa] font-medium text-sm">
+                  <div className="text-[#172033] font-medium text-sm">
                     {fmtCompact(acc.totalViews)}
                   </div>
-                  <span className="text-[#99a8c5]">Total views</span>
+                  <span className="text-[#52637b]">Total views</span>
                 </div>
                 <div>
-                  <div className="text-[#fafafa] font-medium text-sm">
+                  <div className="text-[#172033] font-medium text-sm">
                     {fmtCompact(acc.videoCount ?? 0)}
                   </div>
-                  <span className="text-[#99a8c5]">
+                  <span className="text-[#52637b]">
                     {acc.platform === "youtube" ? "Videos" : "Posts"}
                   </span>
                 </div>
                 <div>
-                  <div className="text-[#6be0cb] font-medium text-sm">
+                  <div className="text-[#087051] font-medium text-sm">
                     {acc.liveViewsPerMin}/min
                   </div>
-                  <span className="text-[#99a8c5]">Snapshot rate</span>
+                  <span className="text-[#52637b]">Snapshot rate</span>
                 </div>
               </div>
             </div>
@@ -416,8 +416,8 @@ export default function AccountsPage() {
         </div>
       )}
 
-      <div className="flex items-center gap-2 text-xs text-[#99a8c5] pt-1">
-        <ShieldCheck className="w-3.5 h-3.5 text-[#6be0cb] shrink-0" />
+      <div className="flex items-center gap-2 text-xs text-[#52637b] pt-1">
+        <ShieldCheck className="w-3.5 h-3.5 text-[#087051] shrink-0" />
         <span>
           Tokens stay in signed HttpOnly cookies; no simulated or mock metrics
           are used.
@@ -430,22 +430,22 @@ export default function AccountsPage() {
           onClick={() => setPickerOpen(false)}
         >
           <div
-            className="w-full max-w-md rounded-xl p-5 space-y-4 border border-[#455472] bg-[#141c32]"
+            className="w-full max-w-md rounded-xl p-5 space-y-4 border border-[#909eb5] bg-[#ffffff]"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-4">
               <div>
-                <h2 className="text-base font-semibold text-[#fafafa]">
+                <h2 className="text-base font-semibold text-[#172033]">
                   Add account
                 </h2>
-                <p className="text-xs text-[#b3bfd7] mt-0.5">
+                <p className="text-xs text-[#465570] mt-0.5">
                   Choose a platform to sign in with its official OAuth flow.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setPickerOpen(false)}
-                className="p-1.5 rounded-md border border-[#2a3854] hover:bg-[#1c2742] text-[#b3bfd7] hover:text-[#fafafa]"
+                className="p-1.5 rounded-md border border-[#dce1eb] hover:bg-[#e7efff] text-[#465570] hover:text-[#172033]"
                 aria-label="Close"
               >
                 <X className="w-4 h-4" />
@@ -453,7 +453,7 @@ export default function AccountsPage() {
             </div>
 
             {modalNotice && (
-              <div className="rounded-lg bg-amber-500/10 border border-amber-500/30 px-3 py-2.5 text-xs text-amber-200 flex items-start gap-2">
+              <div className="rounded-lg bg-amber-500/10 border border-amber-500/30 px-3 py-2.5 text-xs text-amber-800 flex items-start gap-2">
                 <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
                 <span>{modalNotice}</span>
               </div>
@@ -467,36 +467,36 @@ export default function AccountsPage() {
                     key={item.id}
                     type="button"
                     onClick={() => handleChoosePlatform(item.id)}
-                    className="w-full text-left rounded-lg p-3.5 bg-[#1c2742] hover:bg-[#1c2742] border border-[#2a3854] hover:border-[#455472] transition-colors flex items-center justify-between gap-3 group"
+                    className="w-full text-left rounded-lg p-3.5 bg-[#e7efff] hover:bg-[#e7efff] border border-[#dce1eb] hover:border-[#909eb5] transition-colors flex items-center justify-between gap-3 group"
                   >
                     <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-9 h-9 rounded-md border border-[#2a3854] bg-[#141c32] flex items-center justify-center shrink-0">
+                      <div className="w-9 h-9 rounded-md border border-[#dce1eb] bg-[#ffffff] flex items-center justify-center shrink-0">
                         <Icon className={`w-4 h-4 ${item.accent}`} />
                       </div>
                       <div className="min-w-0">
                         <div className="flex items-center gap-2">
-                          <span className="font-medium text-sm text-[#fafafa]">
+                          <span className="font-medium text-sm text-[#172033]">
                             {item.name}
                           </span>
                           <span
                             className={`text-[10px] px-1.5 py-0.5 rounded-full font-medium ${
                               item.ready
-                                ? "bg-[#6be0cb]/15 text-[#6be0cb]"
-                                : "bg-amber-500/15 text-amber-300"
+                                ? "bg-[#087051]/15 text-[#087051]"
+                                : "bg-amber-500/15 text-amber-800"
                             }`}
                           >
                             {item.ready ? "Ready" : "Needs key"}
                           </span>
                         </div>
-                        <div className="text-xs text-[#b3bfd7] truncate mt-0.5">
+                        <div className="text-xs text-[#465570] truncate mt-0.5">
                           {item.subtitle}
                         </div>
-                        <div className="text-[11px] text-[#99a8c5] mt-0.5">
+                        <div className="text-[11px] text-[#52637b] mt-0.5">
                           {item.perms}
                         </div>
                       </div>
                     </div>
-                    <ArrowRight className="w-4 h-4 text-[#99a8c5] group-hover:text-[#fafafa] transition-colors shrink-0" />
+                    <ArrowRight className="w-4 h-4 text-[#52637b] group-hover:text-[#172033] transition-colors shrink-0" />
                   </button>
                 );
               })}

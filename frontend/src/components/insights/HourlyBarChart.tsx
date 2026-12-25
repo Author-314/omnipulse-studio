@@ -31,7 +31,7 @@ export function HourlyBarChart({
                 aria-label={`${bar.rangeLabel}: ${bar.views} views`}
                 onMouseEnter={() => setHovered(i)}
                 onFocus={() => setHovered(i)}
-                className="flex-1 h-full flex items-end focus:outline-none"
+                className="flex-1 h-full flex items-end"
               >
                 <span
                   className="w-full rounded-t-[2px] transition-opacity"

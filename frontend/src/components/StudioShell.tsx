@@ -51,46 +51,63 @@ export function StudioShell({ children }: { children: React.ReactNode }) {
   const user = auth?.user;
   const logo = (
     <Link className="brand" href={user ? "/dashboard" : "/"}>
-      <AudioLines size={32} />
+      <span className="brand-mark">
+        <AudioLines size={19} aria-hidden="true" />
+      </span>
       OmniPulse
     </Link>
   );
   if (path === "/")
     return (
-      <div className="home">
-        <header>
+      <>
+        <a className="skip" href="#main-content">
+          Skip to content
+        </a>
+        <header className="nav wrap public-header">
           {logo}
-          <nav>
+          <button
+            className="toggle public-menu-toggle"
+            aria-label="Site menu"
+            aria-expanded={open}
+            aria-controls="public-links"
+            onClick={() => setOpen(!open)}
+          >
+            <Menu aria-hidden="true" />
+          </button>
+          <nav
+            id="public-links"
+            className={open ? "public-links expanded" : "public-links"}
+            aria-label="Resources"
+          >
             <Link href="/how-to">Setup guide</Link>
             <Link href="/help">Help desk</Link>
+            {user && <Link href="/dashboard">Open dashboard</Link>}
           </nav>
-          <a
-            className="secondary"
-            href={user ? "/dashboard" : "/api/auth/google"}
-          >
-            {user ? "Dashboard" : "Sign in"}
-          </a>
         </header>
         {children}
-      </div>
+      </>
     );
   const allowed = ["/privacy", "/help", "/how-to"].includes(path);
   return (
     <div className="desk">
-      <aside className={open ? "expanded" : ""}>
-        <div>
+      <a className="skip" href="#main-content">
+        Skip to content
+      </a>
+      <header className={open ? "workspace-nav expanded" : "workspace-nav"}>
+        <div className="workspace-top">
           {logo}
           <button
             className="toggle"
-            aria-label="Menu"
+            aria-label="Workspace menu"
+            aria-controls="workspace-links"
             aria-expanded={open}
             onClick={() => setOpen(!open)}
           >
             <Menu />
           </button>
         </div>
-        <nav>
-          <Link className="action" href="/scheduler">
+        <nav id="workspace-links" aria-label="Workspace">
+          <Link className="action btn btn--primary" href="/scheduler#compose">
             <Plus size={18} />
             New post
           </Link>
@@ -107,7 +124,7 @@ export function StudioShell({ children }: { children: React.ReactNode }) {
             </Link>
           ))}
         </nav>
-        <footer>
+        <div className="workspace-user">
           {user ? (
             <>
               <span>{user.name}</span>
@@ -129,9 +146,9 @@ export function StudioShell({ children }: { children: React.ReactNode }) {
           ) : (
             <a href="/api/auth/google">Sign in with Google</a>
           )}
-        </footer>
-      </aside>
-      <main>
+        </div>
+      </header>
+      <main id="main-content" tabIndex={-1}>
         {error && <p role="alert">{error}</p>}
         {user || allowed ? (
           children

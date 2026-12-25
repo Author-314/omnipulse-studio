@@ -1,6 +1,7 @@
 "use client";
 import { useState, useEffect } from "react";
 import { CalendarDays, RefreshCw } from "lucide-react";
+import { PlatformIcon } from "@/components/PlatformIcon";
 import { apiFetch, PLATFORM_META } from "@/lib/api";
 import type { ConnectedAccount } from "@/lib/server/types";
 import type { Payload } from "@/lib/server/publish";
@@ -112,10 +113,39 @@ export default function Scheduler() {
       "Uploaded. Review visibility and destinations before scheduling.",
     );
   }
+  const days = new Map<string, Item[]>();
+  const search = filter.trim().toLowerCase();
+  for (const item of [...items].sort(
+    (a, b) => Date.parse(a.run_at) - Date.parse(b.run_at),
+  )) {
+    const accountName = accounts.find(
+      (account) => account.id === item.account_id,
+    )?.displayName;
+    if (
+      ![item.payload.title, item.platform, item.state, accountName]
+        .join(" ")
+        .toLowerCase()
+        .includes(search)
+    )
+      continue;
+    const day = new Date(item.run_at).toLocaleDateString(undefined, {
+      weekday: "long",
+      month: "long",
+      day: "numeric",
+      year: "numeric",
+    });
+    const posts = days.get(day);
+    if (posts) posts.push(item);
+    else days.set(day, [item]);
+  }
+
   return (
-    <div className="stack">
+    <div className="stack scheduler">
       <div className="row">
-        <h1>Scheduler</h1>
+        <div>
+          <h1>Scheduler</h1>
+          <p>{zone ? "Times shown in " + zone : "Publishing calendar"}</p>
+        </div>
         <button
           className="secondary"
           disabled={busy}
@@ -133,9 +163,162 @@ export default function Scheduler() {
           <a href="/how-to">worker setup guide</a>.
         </p>
       )}
-      <div className="split">
+      <div className="scheduler-grid">
+        <section className="panel queue" aria-labelledby="queue-heading">
+          <h2 id="queue-heading">
+            Queue and history <small>({items.length})</small>
+          </h2>
+          <label>
+            Filter posts
+            <input
+              type="search"
+              placeholder="Title, platform or status"
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+            />
+          </label>
+          {!items.length && (
+            <p className="queue-empty">
+              Your scheduled posts will appear here, one entry per destination.
+            </p>
+          )}
+          {days.size === 0 && items.length > 0 && (
+            <p className="queue-empty">No posts match this filter.</p>
+          )}
+          {Array.from(days, ([day, posts]) => (
+            <div className="stack queue-group" key={day}>
+              <h3 className="queue-date">{day}</h3>
+              {posts.map((i) => {
+                const url = "/api/schedules/" + i.id;
+                return (
+                  <div key={i.id} className="entry stack" data-state={i.state}>
+                    <div>
+                      <div className="row">
+                        <b>{i.payload.title}</b>
+                        <span className="queue-status">{i.state}</span>
+                      </div>
+                      <p className="post-destination">
+                        <PlatformIcon id={i.platform} />
+                        {PLATFORM_META[i.platform].label} ·{" "}
+                        {accounts.find((a) => a.id === i.account_id)
+                          ?.displayName || i.account_id}
+                      </p>
+                      <small className="post-time">
+                        <time dateTime={i.run_at}>
+                          {new Date(i.run_at).toLocaleTimeString([], {
+                            hour: "numeric",
+                            minute: "2-digit",
+                          })}
+                        </time>{" "}
+                        ·{" "}
+                        {i.platform === "youtube"
+                          ? i.payload.privacy
+                          : i.payload.format}
+                      </small>
+                    </div>
+                    {i.error && <p role="alert">{i.error}</p>}
+                    {i.remote_id && (
+                      <p>
+                        Platform receipt {i.remote_id}. Check visibility and
+                        processing on the platform.
+                      </p>
+                    )}
+                    <div className="row">
+                      {["scheduled", "failed", "paused"].includes(i.state) && (
+                        <>
+                          <button
+                            disabled={busy}
+                            className="secondary"
+                            onClick={() => {
+                              if (
+                                confirm(
+                                  "Send " +
+                                    i.payload.title +
+                                    " to " +
+                                    i.platform +
+                                    " now?",
+                                )
+                              )
+                                void run(async () => {
+                                  await apiFetch(url + "/publish", {
+                                    method: "POST",
+                                  });
+                                  await refresh();
+                                });
+                            }}
+                          >
+                            Publish now
+                          </button>
+                          <button
+                            className="secondary"
+                            onClick={() => {
+                              setEdit(i.id);
+                              setNewTime(local(new Date(i.run_at)));
+                            }}
+                          >
+                            Reschedule
+                          </button>
+                        </>
+                      )}
+                      {i.state !== "processing" && (
+                        <button
+                          disabled={busy}
+                          className="secondary"
+                          onClick={() => {
+                            if (
+                              confirm(
+                                "Remove this entry? Posts already sent will stay on the platform.",
+                              )
+                            )
+                              void run(async () => {
+                                await apiFetch(url, { method: "DELETE" });
+                                await refresh();
+                              });
+                          }}
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </div>
+                    {edit === i.id && (
+                      <div className="stack">
+                        <label>
+                          New local time
+                          <input
+                            type="datetime-local"
+                            value={newTime}
+                            onChange={(e) => setNewTime(e.target.value)}
+                          />
+                        </label>
+                        <button
+                          className="action"
+                          disabled={busy}
+                          onClick={() =>
+                            run(async () => {
+                              await apiFetch(url, {
+                                method: "PATCH",
+                                body: JSON.stringify({
+                                  scheduledAt: instant(newTime),
+                                }),
+                              });
+                              setEdit("");
+                              await refresh();
+                            })
+                          }
+                        >
+                          Save time
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          ))}
+        </section>
         <form
-          className="panel"
+          id="compose"
+          className="panel composer"
           onSubmit={(e) => {
             e.preventDefault();
             const form = e.currentTarget,
@@ -262,148 +445,6 @@ export default function Scheduler() {
             Schedule post
           </button>
         </form>
-        <section className="panel">
-          <h2>Queue and history · {items.length}</h2>
-          <label>
-            Filter posts
-            <input
-              type="search"
-              placeholder="Title, platform or status"
-              value={filter}
-              onChange={(e) => setFilter(e.target.value)}
-            />
-          </label>
-          {!items.length && (
-            <p>
-              Your scheduled posts will appear here, one entry per destination.
-            </p>
-          )}
-          {items
-            .filter((i) =>
-              [i.payload.title, i.platform, i.state]
-                .join(" ")
-                .toLowerCase()
-                .includes(filter.toLowerCase()),
-            )
-            .map((i) => {
-              const url = "/api/schedules/" + i.id;
-              return (
-                <div key={i.id} className="entry stack">
-                  <div>
-                    <div className="row">
-                      <b>{i.payload.title}</b>
-                      <span className="mint">{i.state}</span>
-                    </div>
-                    <p>
-                      {PLATFORM_META[i.platform].label} ·{" "}
-                      {accounts.find((a) => a.id === i.account_id)
-                        ?.displayName || i.account_id}
-                    </p>
-                    <small>
-                      {new Date(i.run_at).toLocaleString()} ·{" "}
-                      {i.platform === "youtube"
-                        ? i.payload.privacy
-                        : i.payload.format}
-                    </small>
-                  </div>
-                  {i.error && <p role="alert">{i.error}</p>}
-                  {i.remote_id && (
-                    <p>
-                      Platform receipt {i.remote_id}. Check visibility and
-                      processing on the platform.
-                    </p>
-                  )}
-                  <div className="row">
-                    {["scheduled", "failed", "paused"].includes(i.state) && (
-                      <>
-                        <button
-                          disabled={busy}
-                          className="secondary"
-                          onClick={() => {
-                            if (
-                              confirm(
-                                "Send " +
-                                  i.payload.title +
-                                  " to " +
-                                  i.platform +
-                                  " now?",
-                              )
-                            )
-                              void run(async () => {
-                                await apiFetch(url + "/publish", {
-                                  method: "POST",
-                                });
-                                await refresh();
-                              });
-                          }}
-                        >
-                          Publish now
-                        </button>
-                        <button
-                          className="secondary"
-                          onClick={() => {
-                            setEdit(i.id);
-                            setNewTime(local(new Date(i.run_at)));
-                          }}
-                        >
-                          Reschedule
-                        </button>
-                      </>
-                    )}
-                    {i.state !== "processing" && (
-                      <button
-                        disabled={busy}
-                        className="secondary"
-                        onClick={() => {
-                          if (
-                            confirm(
-                              "Remove this entry? Posts already sent will stay on the platform.",
-                            )
-                          )
-                            void run(async () => {
-                              await apiFetch(url, { method: "DELETE" });
-                              await refresh();
-                            });
-                        }}
-                      >
-                        Remove
-                      </button>
-                    )}
-                  </div>
-                  {edit === i.id && (
-                    <div className="stack">
-                      <label>
-                        New local time
-                        <input
-                          type="datetime-local"
-                          value={newTime}
-                          onChange={(e) => setNewTime(e.target.value)}
-                        />
-                      </label>
-                      <button
-                        className="action"
-                        disabled={busy}
-                        onClick={() =>
-                          run(async () => {
-                            await apiFetch(url, {
-                              method: "PATCH",
-                              body: JSON.stringify({
-                                scheduledAt: instant(newTime),
-                              }),
-                            });
-                            setEdit("");
-                            await refresh();
-                          })
-                        }
-                      >
-                        Save time
-                      </button>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-        </section>
       </div>
     </div>
   );
