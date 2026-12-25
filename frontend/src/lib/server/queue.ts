@@ -1,3 +1,7 @@
+import crypto from "node:crypto";
+import { canManageSupport } from "./access";
+import { fingerprint, CircuitOpen, withCircuit } from "./redis";
+import { isRequestKey, pageCursor, pageSize, readCursor } from "./pagination";
 import { NextRequest, NextResponse as R } from "next/server";
 import { readMetaTokenCookie, readTokenCookie } from "./cookies";
 import type { ConnectedAccount, SessionUser } from "./types";
@@ -27,34 +31,45 @@ async function db(path: string, method = "GET", body?: unknown) {
 async function deliver(job: Job) {
   let change;
   try {
-    const result = await publish(job);
+    const result = await withCircuit(
+      job.platform,
+      () => publish(job),
+      (error) => !(error instanceof InputError),
+    );
     change =
       "container" in result
         ? { ...result, state: "checking", run_at: new Date(Date.now() + 45000) }
         : { ...result, state: "submitted", credential: null };
   } catch (e) {
     change =
-      e instanceof Unconfirmed
+      e instanceof CircuitOpen
         ? {
-            state: "uncertain",
-            credential: null,
-            error:
-              "Check the platform before posting again. No confirmation received.",
+            state: job.container ? "checking" : "scheduled",
+            run_at: new Date(Date.now() + 60000),
+            attempts: Math.max(0, job.attempts - 1),
+            error: "Provider temporarily unavailable. Retrying.",
           }
-        : !(e instanceof InputError) && job.attempts < 3
+        : e instanceof Unconfirmed
           ? {
-              state: job.container ? "checking" : "scheduled",
-              run_at: new Date(Date.now() + 60000),
-              error: "Retrying connection",
-            }
-          : {
-              state: "failed",
+              state: "uncertain",
               credential: null,
               error:
-                e instanceof InputError
-                  ? e.message
-                  : "Could not connect. Reconnect the account and try again.",
-            };
+                "Check the platform before posting again. No confirmation received.",
+            }
+          : !(e instanceof InputError) && job.attempts < 3
+            ? {
+                state: job.container ? "checking" : "scheduled",
+                run_at: new Date(Date.now() + 60000),
+                error: "Retrying connection",
+              }
+            : {
+                state: "failed",
+                credential: null,
+                error:
+                  e instanceof InputError
+                    ? e.message
+                    : "Could not connect. Reconnect the account and try again.",
+              };
   }
   return (
     await db(
@@ -85,6 +100,9 @@ export async function pauseJobs(owner: string, id: string, remove = false) {
   } catch {
     return false;
   }
+}
+function parseOffset(value: string | null) {
+  return value && /^\d{1,5}$/.test(value) ? Number(value) : 0;
 }
 function date(value: unknown) {
   if (
@@ -127,15 +145,45 @@ export async function queue(
     const owner = "owner_id=eq." + encodeURIComponent(user.id);
     const body =
       method === "GET" ? {} : ((await req.json().catch(() => null)) ?? {});
-    if (path === "/tickets") {
-      if (method === "GET")
+    if (path === "/support/tickets" || path.startsWith("/support/tickets/")) {
+      if (!canManageSupport(user)) return fail("Forbidden", 403);
+      if (path === "/support/tickets" && method === "GET") {
+        const limit = pageSize(req.nextUrl.searchParams.get("limit"));
         return R.json({
           tickets: await db(
-            "studio_tickets?" +
-              owner +
-              "&select=id,subject,reply,created_at&order=created_at.desc",
+            "studio_tickets?select=id,subject,message,reply,created_at&order=created_at.desc,id.desc&limit=" +
+              limit,
           ),
         });
+      }
+      const ticketId = path.split("/").at(-1) || "";
+      if (method === "PATCH" && isRequestKey(ticketId)) {
+        const [ticket] = await db(
+          "studio_tickets?id=eq." + ticketId + "&select=id,reply",
+          "PATCH",
+          { reply: field(body.reply, 3000, true) },
+        );
+        return ticket ? R.json({ ticket }) : fail("Ticket not found", 404);
+      }
+      return fail("Unsupported operation", 405);
+    }
+    if (path === "/tickets") {
+      if (method === "GET") {
+        const limit = pageSize(req.nextUrl.searchParams.get("limit"));
+        const offset = parseOffset(req.nextUrl.searchParams.get("offset"));
+        const tickets = await db(
+          "studio_tickets?" +
+            owner +
+            "&select=id,subject,reply,created_at&order=created_at.desc,id.desc&limit=" +
+            (limit + 1) +
+            "&offset=" +
+            offset,
+        );
+        return R.json({
+          tickets: tickets.slice(0, limit),
+          nextOffset: tickets.length > limit ? offset + limit : null,
+        });
+      }
       if (method === "POST") {
         const id = crypto.randomUUID();
         await db("studio_tickets", "POST", {
@@ -164,6 +212,8 @@ export async function queue(
         cfg.url + "/storage/v1/object/upload/sign/studio-media/" + key,
         {
           method: "POST",
+          redirect: "error",
+          signal: AbortSignal.timeout(5000),
           headers: {
             apikey: cfg.key,
             Authorization: "Bearer " + cfg.key,
@@ -182,20 +232,27 @@ export async function queue(
     }
     const table = "studio_jobs?" + owner;
     if (path === "/schedules" && method === "GET") {
-      const schedules = [];
-      for (let i = 0; ; i += 500) {
-        const page = await db(
-          table +
-            "&select=" +
-            fields +
-            "&order=run_at.asc,id.asc&limit=500&offset=" +
-            i,
-        );
-        schedules.push(...page);
-        if (page.length < 500) break;
+      const limit = pageSize(req.nextUrl.searchParams.get("limit"));
+      const q = (req.nextUrl.searchParams.get("q") || "").trim().slice(0, 100);
+      let cursor;
+      try {
+        cursor = readCursor(req.nextUrl.searchParams.get("cursor"));
+      } catch {
+        return fail("Invalid pagination cursor.");
       }
+      const rows = await db("rpc/studio_schedule_page", "POST", {
+        p_owner: user.id,
+        p_after_at: cursor?.at ?? null,
+        p_after_id: cursor?.id ?? null,
+        p_limit: limit + 1,
+        p_search: q,
+      });
+      const schedules = rows.slice(0, limit);
+      const last = schedules.at(-1);
       return R.json({
         schedules,
+        nextCursor:
+          rows.length > limit && last ? pageCursor(last.run_at, last.id) : null,
         enabled,
         origin: mediaOrigin(),
       });
@@ -234,6 +291,27 @@ export async function queue(
         body.accountIds.length > 12
       )
         return fail("Select at least one destination.");
+      const key = req.headers.get("idempotency-key");
+      if (key && !isRequestKey(key)) return fail("Invalid idempotency key.");
+      const digest = fingerprint(JSON.stringify(body));
+      if (key) {
+        const [existing] = await db(
+          "studio_schedule_requests?" +
+            owner +
+            "&request_key=eq." +
+            key +
+            "&select=fingerprint,response",
+        );
+        if (existing) {
+          if (existing.fingerprint !== digest)
+            return fail(
+              "This idempotency key belongs to a different schedule request.",
+              409,
+            );
+          if (existing.response)
+            return R.json({ schedules: existing.response }, { status: 201 });
+        }
+      }
       const targets = Array.from(new Set<string>(body.accountIds)).map(active);
       const run_at = date(body.scheduledAt);
       if (
@@ -274,13 +352,28 @@ export async function queue(
           credential: grant(a, id, run_at),
         };
       });
+      if (key) {
+        const result = await db("rpc/studio_enqueue", "POST", {
+          p_owner: user.id,
+          p_key: key,
+          p_fingerprint: digest,
+          p_jobs: jobs,
+        });
+        if (result.conflict)
+          return fail(
+            "This idempotency key belongs to a different schedule request.",
+            409,
+          );
+        return R.json(result, { status: 201 });
+      }
       return R.json(
         { schedules: await db("studio_jobs?select=" + fields, "POST", jobs) },
         { status: 201 },
       );
     }
     const match = path.match(/^\/schedules\/([a-f\d-]{36})(\/publish)?$/);
-    if (!match) return fail("Unknown operation", 404);
+    if (!match || !isRequestKey(match[1]))
+      return fail("Unknown operation", 404);
     const row = table + "&id=eq." + match[1];
     const conflict = () =>
       fail("This item has changed. Refresh your queue.", 409);
@@ -314,16 +407,18 @@ export async function queue(
       return rows.length ? R.json({ schedule: rows[0] }) : conflict();
     }
     if (method === "POST" && match[2]) {
-      const [claimed] = await db(filter, "PATCH", {
-        state: "processing",
-        claimed_at: new Date(),
-        credential: grant(account, match[1], new Date().toISOString()),
-        attempts: 1,
+      const now = new Date().toISOString();
+      const [scheduled] = await db(filter + "&select=" + fields, "PATCH", {
+        state: "scheduled",
+        run_at: now,
+        credential: grant(account, match[1], now),
+        attempts: 0,
         error: null,
         container: null,
       });
-      if (!claimed) return conflict();
-      return R.json({ schedule: await deliver(claimed) });
+      return scheduled
+        ? R.json({ schedule: scheduled }, { status: 202 })
+        : conflict();
     }
     return fail("Unsupported operation", 405);
   } catch (e) {

@@ -206,7 +206,7 @@ export function setHttpCookie(
   maxAgeSec: number,
   req: NextRequest
 ) {
-  const isHttps = getOrigin(req).startsWith("https://");
+  const isHttps = process.env.VERCEL_ENV === "production" || getOrigin(req).startsWith("https://");
   res.cookies.set({
     name,
     value,
@@ -219,13 +219,9 @@ export function setHttpCookie(
 }
 
 export async function fetchWithTimeout(url: string, init?: RequestInit, ms = 8000): Promise<Response> {
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), ms);
-  try {
-    return await fetch(url, { ...init, signal: ctrl.signal });
-  } finally {
-    clearTimeout(timer);
-  }
+  const deadline = AbortSignal.timeout(ms);
+  const signal = init?.signal ? AbortSignal.any([init.signal, deadline]) : deadline;
+  return fetch(url, { ...init, signal });
 }
 
 export async function getValidAccessToken(

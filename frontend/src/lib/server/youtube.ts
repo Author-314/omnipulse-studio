@@ -2,7 +2,25 @@ import { INTERVAL_SEC, fetchWithTimeout, isoDateDaysAgo } from "./cookies";
 import { getSupabaseConfig } from "./supabase";
 import type { ConnectedAccount, LiveTrackingStats, Platform } from "./types";
 
-export async function queryYouTubeAnalytics(
+import { fingerprint, memoize } from "./redis";
+
+export function queryYouTubeAnalytics(
+  accessToken: string,
+  params: Record<string, string>,
+) {
+  const query = new URLSearchParams(params);
+  query.sort();
+  const key =
+    "studio:yt-report:" + fingerprint(accessToken + ":" + query.toString());
+  return memoize(
+    key,
+    45,
+    () => fetchYouTubeAnalytics(accessToken, params),
+    (result) => !result.error,
+  );
+}
+
+async function fetchYouTubeAnalytics(
   accessToken: string,
   params: Record<string, string>,
 ): Promise<{ rows: (string | number)[][]; error?: string }> {

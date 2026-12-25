@@ -165,3 +165,32 @@ test("bad dates and inactive destinations never reach storage, valid posts omit 
   assert.equal(calls[0][1].body.includes("grant"), false);
   assert.equal((await res.text()).includes("credential"), false);
 });
+
+test("support permissions are assigned by provider subject rather than caller role", async (t) => {
+  const { canManageSupport } = require("../src/lib/server/access.ts");
+  process.env.STUDIO_SUPPORT_IDS = "admin-sub";
+  t.after(() => delete process.env.STUDIO_SUPPORT_IDS);
+  assert.equal(canManageSupport({ id: "member", role: "admin" }), false);
+  assert.equal(canManageSupport({ id: "admin-sub" }), true);
+  const calls = mock(t, []);
+  const denied = await queue(
+    new NextRequest("https://studio.example/api/support/tickets"),
+    "/support/tickets",
+    { id: "member" },
+    [],
+  );
+  assert.equal(denied.status, 403);
+  assert.equal(calls.length, 0);
+});
+
+test("invalid schedule cursors fail before any storage calls", async (t) => {
+  const calls = mock(t, []);
+  const response = await queue(
+    new NextRequest("https://studio.example/api/schedules?cursor=oops"),
+    "/schedules",
+    { id: "owner" },
+    [],
+  );
+  assert.equal(response.status, 400);
+  assert.equal(calls.length, 0);
+});

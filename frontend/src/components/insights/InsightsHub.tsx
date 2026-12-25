@@ -1,4 +1,6 @@
 "use client";
+import { useDebounced } from "@/lib/useDebounced";
+import { StudioImage } from "@/components/StudioImage";
 import { useState, useEffect } from "react";
 import { TimeSeriesChart } from "./TimeSeriesChart";
 import type { TimeSeriesPoint, InsightsTabKey } from "@/lib/insights/types";
@@ -151,8 +153,9 @@ export function InsightsHub({ activeTab }: { activeTab: InsightsTabKey }) {
       active = false;
     };
   }, [video, yt, range]);
+  const debouncedQuery = useDebounced(query.trim().toLowerCase());
   const rows = (report?.videos || []).filter((v) =>
-    v.title.toLowerCase().includes(query.toLowerCase()),
+    v.title.toLowerCase().includes(debouncedQuery),
   );
   const tabs = [
     ["hub_overview", "Overview"],
@@ -209,7 +212,17 @@ export function InsightsHub({ activeTab }: { activeTab: InsightsTabKey }) {
         ))}
       </div>
       {error && <p role="alert">{error}</p>}
-      {!error && !report && <p>Loading reports…</p>}
+      {!error && !report && (
+        <section
+          className="panel queue-loading"
+          role="status"
+          aria-label="Loading reports"
+        >
+          <span />
+          <span />
+          <span />
+        </section>
+      )}
       {report?.notice && <p>{report.notice}</p>}
       {report?.connected && (
         <>
@@ -293,7 +306,13 @@ export function InsightsHub({ activeTab }: { activeTab: InsightsTabKey }) {
                 </small>
               )}
               {report.videoNotice && <p>{report.videoNotice}</p>}
-              {!rows.length && <p>No matching content.</p>}
+              {!rows.length && (
+                <p>
+                  {debouncedQuery
+                    ? "No videos match this search."
+                    : "This account has no videos in this report."}
+                </p>
+              )}
               {rows.map((v) => (
                 <div className="entry stack" key={v.id}>
                   <button
@@ -302,12 +321,12 @@ export function InsightsHub({ activeTab }: { activeTab: InsightsTabKey }) {
                     aria-expanded={video === v}
                   >
                     {v.thumbnailUrl && (
-                      <img
-                        width="94"
+                      <StudioImage
+                        width={94}
+                        height={53}
                         className="rounded-lg"
                         alt=""
                         src={v.thumbnailUrl}
-                        referrerPolicy="no-referrer"
                       />
                     )}
                     <span className="flex-1 min-w-32">

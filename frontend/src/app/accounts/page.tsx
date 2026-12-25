@@ -1,4 +1,5 @@
 "use client";
+import { StudioImage } from "@/components/StudioImage";
 
 import { useEffect, useState } from "react";
 import {
@@ -292,7 +293,8 @@ export default function AccountsPage() {
               <div className="flex items-start justify-between gap-3">
                 <div className="flex items-start gap-3 min-w-0">
                   {acc.avatarUrl && (
-                    <img
+                    <StudioImage
+                      width={40} height={40}
                       src={acc.avatarUrl}
                       alt={acc.displayName}
                       className="w-10 h-10 rounded-full object-cover border border-[#dce1eb] shrink-0"

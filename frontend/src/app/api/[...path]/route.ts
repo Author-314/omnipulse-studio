@@ -1,4 +1,6 @@
 import crypto from "node:crypto";
+import { observe } from "@/lib/server/telemetry";
+import { takeRate } from "@/lib/server/access";
 import { NextRequest, NextResponse } from "next/server";
 import {
   IG_DIRECT_SCOPES,
@@ -49,6 +51,8 @@ import {
   recordChannelSnapshot,
   sbFetch,
   upsertTrackedChannel,
+  upsertTrackedChannels,
+  recordChannelSnapshots,
 } from "@/lib/server/supabase";
 import {
   PALETTE,
@@ -70,7 +74,7 @@ export const runtime = "nodejs";
 export const maxDuration = 300;
 export const dynamic = "force-dynamic";
 
-async function handle(
+async function dispatch(
   req: NextRequest,
   ctx: { params: Promise<{ path: string[] }> },
 ) {
@@ -965,6 +969,7 @@ async function handle(
   let accounts = session ? readAccountsCookie(req, session.id) : [];
   if (
     route === "/tickets" ||
+    route.startsWith("/support/tickets") ||
     route === "/media" ||
     route === "/cron/publish" ||
     route === "/schedules" ||
@@ -1870,25 +1875,22 @@ async function handle(
     if (session && trackedAccounts.length > 0) {
       const tokCookie = readTokenCookie(req);
       const metaTok = readMetaTokenCookie(req);
-      await Promise.all(
-        trackedAccounts.map(async (acc) => {
-          const refreshToken =
-            acc.platform === "youtube"
-              ? tokCookie?.refreshToken
-              : metaTok?.accessToken;
-          if (refreshToken) {
-            await upsertTrackedChannel({
-              channelId: acc.externalId,
-              userId: session.id,
-              title: acc.displayName,
-              handle: acc.handle,
-              avatarUrl: acc.avatarUrl,
-              refreshToken,
-            });
-          }
-          await recordChannelSnapshot(acc);
-        }),
-      );
+      await Promise.all([
+        upsertTrackedChannels(
+          trackedAccounts.map((acc) => ({
+            channelId: acc.externalId,
+            userId: session.id,
+            title: acc.displayName,
+            handle: acc.handle,
+            avatarUrl: acc.avatarUrl,
+            refreshToken:
+              acc.platform === "youtube"
+                ? tokCookie?.refreshToken
+                : metaTok?.accessToken,
+          })),
+        ),
+        recordChannelSnapshots(trackedAccounts),
+      ]);
     }
     if (
       accountId !== "all" &&
@@ -2201,6 +2203,50 @@ async function handle(
     { error: `Route not found: ${method} /api${route}` },
     { status: 404 },
   );
+}
+
+async function handle(
+  req: NextRequest,
+  ctx: { params: Promise<{ path: string[] }> },
+) {
+  const requestId = crypto.randomUUID();
+  const segments = (await ctx.params).path || [];
+  const route = "/" + segments.join("/");
+  const operation = segments
+    .slice(0, 2)
+    .map((part, index) =>
+      index === 1 && ["accounts", "schedules"].includes(segments[0])
+        ? ":id"
+        : /^[a-z]+(?:-[a-z]+)*$/.test(part) && part.length <= 25
+          ? part
+          : ":id",
+    )
+    .join("/");
+  return observe(req.method, operation, requestId, async () => {
+    let response: NextResponse;
+    try {
+      const allowed = await takeRate(req, readSession(req), route);
+      if (allowed === null)
+        response = NextResponse.json(
+          { error: "Request protection temporarily unavailable." },
+          { status: 503 },
+        );
+      else if (!allowed)
+        response = NextResponse.json(
+          { error: "Too many requests." },
+          { status: 429, headers: { "Retry-After": "60" } },
+        );
+      else response = await dispatch(req, ctx);
+    } catch {
+      response = NextResponse.json(
+        { error: "Request failed.", requestId },
+        { status: 500 },
+      );
+    }
+    response.headers.set("X-Request-Id", requestId);
+    response.headers.set("Cache-Control", "private, no-store");
+    return response;
+  });
 }
 
 export const GET = handle;

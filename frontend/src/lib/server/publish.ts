@@ -91,6 +91,7 @@ async function request(url: string, init: RequestInit = {}, final = false) {
     });
     if (!res.ok) {
       if (final && res.status >= 500) throw new Unconfirmed();
+      if (res.status >= 500 || res.status === 429) throw new Error("Provider temporarily unavailable");
       throw new InputError(
         "Provider returned " +
           res.status +

@@ -39,6 +39,7 @@ export interface AuthSessionResponse {
 export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
     ...init,
+    signal: init?.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(25_000)]) : AbortSignal.timeout(25_000),
     credentials: "include",
     headers: { "Content-Type": "application/json", ...(init?.headers || {}) },
     cache: "no-store",

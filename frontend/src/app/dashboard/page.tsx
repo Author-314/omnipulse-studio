@@ -1,4 +1,5 @@
 "use client";
+import { StudioImage } from "@/components/StudioImage";
 
 import Link from "next/link";
 import { PlatformIcon } from "@/components/PlatformIcon";
@@ -512,10 +513,10 @@ export default function LivePulsePage() {
                 </div>
                 <div className="flex items-center gap-2.5">
                   {acc.avatarUrl ? (
-                    <img
+                    <StudioImage
+                      width={32} height={32}
                       src={acc.avatarUrl}
                       alt={acc.displayName}
-                      referrerPolicy="no-referrer"
                       className="h-8 w-8 rounded-full object-cover border border-[#dce1eb] shrink-0"
                     />
                   ) : (

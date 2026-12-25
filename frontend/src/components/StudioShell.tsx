@@ -151,7 +151,9 @@ export function StudioShell({ children }: { children: React.ReactNode }) {
       <main id="main-content" tabIndex={-1}>
         {error && <p role="alert">{error}</p>}
         {user || allowed ? (
-          children
+          <div className="workspace-page" key={path}>
+            {children}
+          </div>
         ) : auth ? (
           <section className="panel">
             <h1>Sign in to your studio</h1>
@@ -160,7 +162,17 @@ export function StudioShell({ children }: { children: React.ReactNode }) {
             </a>
           </section>
         ) : (
-          !error && "Opening studio…"
+          !error && (
+            <div
+              className="panel queue-loading"
+              role="status"
+              aria-label="Opening studio"
+            >
+              <span />
+              <span />
+              <span />
+            </div>
+          )
         )}
       </main>
     </div>

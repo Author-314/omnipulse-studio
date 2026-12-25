@@ -1,0 +1,85 @@
+name: Studio operations
+on:
+  deployment_status:
+  workflow_dispatch:
+  schedule:
+    - cron: '24 3 * * *'
+    - cron: '7,22,37,52 * * * *'
+permissions:
+  contents: read
+
+jobs:
+  encrypted-backup:
+    if: ${{ vars.STUDIO_BACKUP_ENABLED == 'true' && (github.event.schedule == '24 3 * * *' || github.event_name == 'workflow_dispatch') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    concurrency: studio-backups
+    environment: studio-backup
+    steps:
+      - uses: actions/checkout@v4
+      - uses: supabase/setup-cli@v1
+        with:
+          version: latest
+      - name: Export Postgres and media, then encrypt
+        env:
+          DB_URL: ${{ secrets.STUDIO_BACKUP_DB_URL }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.STUDIO_STORAGE_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.STUDIO_STORAGE_SECRET_KEY }}
+          AWS_DEFAULT_REGION: ${{ vars.STUDIO_STORAGE_REGION }}
+          STORAGE_S3_URL: ${{ vars.STUDIO_STORAGE_S3_URL }}
+          BACKUP_RECIPIENT: ${{ vars.STUDIO_BACKUP_AGE_RECIPIENT }}
+        run: |
+          set -euo pipefail
+          : "${DB_URL:?}" "${AWS_ACCESS_KEY_ID:?}" "${AWS_SECRET_ACCESS_KEY:?}" "${AWS_DEFAULT_REGION:?}" "${STORAGE_S3_URL:?}" "${BACKUP_RECIPIENT:?}"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq age
+          scratch="$(mktemp -d)"
+          trap 'rm -rf -- "$scratch"' EXIT
+          supabase db dump --db-url "$DB_URL" --schema public --file "$scratch/schema.sql"
+          supabase db dump --db-url "$DB_URL" --schema public --data-only --use-copy --file "$scratch/data.sql"
+          aws s3 sync s3://studio-media "$scratch/media" --endpoint-url "$STORAGE_S3_URL" --only-show-errors
+          tar -C "$scratch" -czf - . | age -r "$BACKUP_RECIPIENT" -o omni-studio.tar.gz.age
+      - uses: actions/upload-artifact@v4
+        with:
+          name: encrypted-omnipulse-backup
+          path: omni-studio.tar.gz.age
+          if-no-files-found: error
+          retention-days: 14
+
+  verify-release:
+    if: ${{ vars.STUDIO_AUTO_ROLLBACK == 'true' && github.event_name == 'deployment_status' && github.event.deployment_status.state == 'success' && github.event.deployment.environment == 'Production' && github.event.deployment.ref == 'main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    concurrency: studio-production-guard
+    environment: studio-production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Verify production and roll back a failed release
+        run: node frontend/ops/release-guard.mjs
+        env:
+          PRODUCTION_ORIGIN: ${{ vars.STUDIO_PRODUCTION_ORIGIN }}
+          VERCEL_PROJECT_ID: ${{ vars.STUDIO_VERCEL_PROJECT_ID }}
+          VERCEL_TEAM_ID: ${{ vars.STUDIO_VERCEL_TEAM_ID }}
+          KNOWN_GOOD_DEPLOYMENT: ${{ vars.STUDIO_KNOWN_GOOD_DEPLOYMENT }}
+          VERCEL_TOKEN: ${{ secrets.STUDIO_VERCEL_TOKEN }}
+          VERCEL_BYPASS: ${{ secrets.STUDIO_VERCEL_BYPASS }}
+          EXPECTED_SHA: ${{ github.event.deployment.sha }}
+
+  latency-check:
+    if: ${{ vars.STUDIO_LATENCY_MONITOR == 'true' && (github.event.schedule == '7,22,37,52 * * * *' || github.event_name == 'workflow_dispatch') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    concurrency: studio-latency-check
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Sample production health latency
+        run: node frontend/ops/latency-check.mjs
+        env:
+          PRODUCTION_ORIGIN: ${{ vars.STUDIO_PRODUCTION_ORIGIN }}
+          LATENCY_BUDGET_MS: ${{ vars.STUDIO_LATENCY_BUDGET_MS }}

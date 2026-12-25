@@ -5,11 +5,32 @@ export default function Help() {
   const [login, set] = useState(false),
     [message, M] = useState(""),
     [busy, B] = useState(false),
+    [nextOffset, setNextOffset] = useState<number | null>(null),
+    [loadingTickets, setLoadingTickets] = useState(false),
     [tickets, T] = useState<{ id: string; subject: string; reply?: string }[]>(
       [],
     );
-  async function refresh() {
-    T((await apiFetch<{ tickets: typeof tickets }>("/api/tickets")).tickets);
+  async function refresh(offset = 0) {
+    setLoadingTickets(true);
+    try {
+      const result = await apiFetch<{
+        tickets: typeof tickets;
+        nextOffset: number | null;
+      }>("/api/tickets?limit=25&offset=" + offset);
+      T((previous) =>
+        offset
+          ? [
+              ...previous,
+              ...result.tickets.filter(
+                (item) => !previous.some((old) => old.id === item.id),
+              ),
+            ]
+          : result.tickets,
+      );
+      setNextOffset(result.nextOffset);
+    } finally {
+      setLoadingTickets(false);
+    }
   }
   useEffect(() => {
     apiFetch<AuthSessionResponse>("/api/auth/me")
@@ -101,6 +122,9 @@ export default function Help() {
               Submit ticket
             </button>
           </form>
+          {!loadingTickets && !tickets.length && (
+            <p>You haven’t opened a support ticket.</p>
+          )}
           {tickets.map((t) => (
             <div className="panel" key={t.id}>
               <b>
@@ -109,6 +133,17 @@ export default function Help() {
               <p>{t.reply || "Awaiting reply"}</p>
             </div>
           ))}
+          {nextOffset != null && (
+            <button
+              className="secondary"
+              disabled={busy || loadingTickets}
+              onClick={() =>
+                refresh(nextOffset).catch((error) => M(error.message))
+              }
+            >
+              Load older tickets
+            </button>
+          )}
         </>
       ) : (
         <p>

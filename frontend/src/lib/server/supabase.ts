@@ -41,79 +41,67 @@ export async function sbFetch(
   }
 }
 
-export async function upsertTrackedChannel(params: {
+type TrackedChannel = {
   channelId: string;
   userId: string;
   title: string;
   handle: string;
   avatarUrl?: string;
   refreshToken?: string;
-}): Promise<void> {
-  if (!getSupabaseConfig() || !params.refreshToken) return;
+};
+
+export async function upsertTrackedChannels(channels: TrackedChannel[]) {
+  const rows = channels
+    .filter((channel) => channel.refreshToken)
+    .map((channel) => ({
+      channel_id: channel.channelId,
+      user_id: channel.userId,
+      title: channel.title,
+      handle: channel.handle,
+      avatar_url: channel.avatarUrl || null,
+      refresh_token: channel.refreshToken,
+      updated_at: new Date().toISOString(),
+    }));
+  if (!rows.length) return;
   await sbFetch("tracked_channels?on_conflict=channel_id", {
     method: "POST",
     headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
-    body: JSON.stringify([
-      {
-        channel_id: params.channelId,
-        user_id: params.userId,
-        title: params.title,
-        handle: params.handle,
-        avatar_url: params.avatarUrl || null,
-        refresh_token: params.refreshToken,
-        updated_at: new Date().toISOString(),
-      },
-    ]),
+    body: JSON.stringify(rows),
   });
 }
 
-export async function recordChannelSnapshot(
-  acc: ConnectedAccount,
-): Promise<boolean> {
-  if (
-    !getSupabaseConfig() ||
-    (acc.platform !== "youtube" && acc.platform !== "instagram") ||
-    !acc.externalId
-  ) {
-    return false;
-  }
-  // Throttle to max 1 snapshot per 55s per channel
-  const checkRes = await sbFetch(
-    `channel_snapshots?channel_id=eq.${encodeURIComponent(acc.externalId)}&select=captured_at&order=captured_at.desc&limit=1`,
+export async function upsertTrackedChannel(channel: TrackedChannel) {
+  await upsertTrackedChannels([channel]);
+}
+
+export async function recordChannelSnapshots(accounts: ConnectedAccount[]) {
+  const channels = new Map(
+    accounts
+      .filter(
+        (account) =>
+          (account.platform === "youtube" ||
+            account.platform === "instagram") &&
+          account.externalId,
+      )
+      .map((account) => [account.externalId, account]),
   );
-  if (checkRes?.ok) {
-    const latest = (await checkRes.json().catch(() => [])) as Array<{
-      captured_at: string;
-    }>;
-    if (latest[0]?.captured_at) {
-      const ageMs = Date.now() - new Date(latest[0].captured_at).getTime();
-      if (ageMs < 55_000) return false;
-    }
-  }
-  const ins = await sbFetch("channel_snapshots", {
+  if (!channels.size) return 0;
+  const response = await sbFetch("rpc/studio_snapshots", {
     method: "POST",
-    headers: { Prefer: "return=minimal" },
-    body: JSON.stringify([
-      {
+    body: JSON.stringify({
+      p_rows: Array.from(channels.values(), (acc) => ({
         channel_id: acc.externalId,
         views: acc.totalViews || 0,
         subscribers: acc.followers || 0,
         video_count: acc.videoCount || 0,
-        captured_at: new Date().toISOString(),
-      },
-    ]),
+      })),
+    }),
   });
-  // Occasionally prune snapshots older than 50 hours so free DB stays tiny
-  if (Math.random() < 0.05) {
-    const cutoff = new Date(Date.now() - 50 * 3600 * 1000).toISOString();
-    await sbFetch(
-      `channel_snapshots?captured_at=lt.${encodeURIComponent(cutoff)}`,
-      {
-        method: "DELETE",
-      },
-    );
-  }
-  return Boolean(ins?.ok);
+  return response?.ok ? Number(await response.json()) : 0;
+}
+
+export async function recordChannelSnapshot(account: ConnectedAccount) {
+  return Boolean(await recordChannelSnapshots([account]));
 }
 
 export async function loadLiveSnapshotMetrics(
