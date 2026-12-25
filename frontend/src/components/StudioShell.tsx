@@ -1,5 +1,6 @@
 "use client";
 import Link from "next/link";
+import { ThemeToggle } from "./ThemeToggle";
 import { usePathname } from "next/navigation";
 import { useState, useEffect } from "react";
 import {
@@ -65,6 +66,7 @@ export function StudioShell({ children }: { children: React.ReactNode }) {
             Skip to content
           </a>
           {logo}
+          <ThemeToggle />
           <button
             className="toggle public-menu-toggle"
             aria-label="Site menu"
@@ -96,6 +98,7 @@ export function StudioShell({ children }: { children: React.ReactNode }) {
       <header className={open ? "workspace-nav expanded" : "workspace-nav"}>
         <div className="workspace-top">
           {logo}
+          <ThemeToggle />
           <button
             className="toggle"
             aria-label="Workspace menu"

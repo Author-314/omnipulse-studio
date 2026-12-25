@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   schedule:
     - cron: '24 3 * * *'
-    - cron: '7,22,37,52 * * * *'
+    - cron: '17 * * * *'
 permissions:
   contents: read
 
@@ -69,7 +69,7 @@ jobs:
           EXPECTED_SHA: ${{ github.event.deployment.sha }}
 
   latency-check:
-    if: ${{ vars.STUDIO_LATENCY_MONITOR == 'true' && (github.event.schedule == '7,22,37,52 * * * *' || github.event_name == 'workflow_dispatch') }}
+    if: ${{ vars.STUDIO_LATENCY_MONITOR == 'true' && (github.event.schedule == '17 * * * *' || github.event_name == 'workflow_dispatch') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 4
     concurrency: studio-latency-check

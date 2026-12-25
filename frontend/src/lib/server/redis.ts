@@ -7,8 +7,15 @@ export function fingerprint(value: string) {
 export async function redis<T>(
   ...command: (string | number)[]
 ): Promise<T | undefined> {
-  const url = process.env.UPSTASH_REDIS_REST_URL;
-  const token = process.env.UPSTASH_REDIS_REST_TOKEN;
+  const explicit = Boolean(
+    process.env.UPSTASH_REDIS_REST_URL && process.env.UPSTASH_REDIS_REST_TOKEN,
+  );
+  const url = explicit
+    ? process.env.UPSTASH_REDIS_REST_URL
+    : process.env.KV_REST_API_URL;
+  const token = explicit
+    ? process.env.UPSTASH_REDIS_REST_TOKEN
+    : process.env.KV_REST_API_TOKEN;
   if (!url?.startsWith("https://") || !token) return undefined;
   try {
     const response = await fetch(url, {

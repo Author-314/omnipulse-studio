@@ -2,6 +2,7 @@ import Script from "next/script";
 import { StudioShell } from "@/components/StudioShell";
 import "./globals.css";
 import "./publishing.css";
+import "./theme.css";
 
 const description =
   "Schedule posts on YouTube, Instagram and Facebook and check each platform’s publishing receipt.";
@@ -29,7 +30,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
         <script
           dangerouslySetInnerHTML={{
             __html:
-              "document.documentElement.classList.add('m-enter');setTimeout(function(){document.documentElement.classList.add('m-enter-done')},1800);",
+              "var root=document.documentElement;var media=window.matchMedia('(prefers-color-scheme: dark)');function theme(){var value;try{value=localStorage.getItem('omnipulse-theme')}catch{}root.dataset.theme=value==='dark'||value==='light'?value:media.matches?'dark':'light'}theme();media.addEventListener('change',theme);window.addEventListener('storage',theme);root.classList.add('m-enter');setTimeout(function(){root.classList.add('m-enter-done')},1800);",
           }}
         />
       </head>

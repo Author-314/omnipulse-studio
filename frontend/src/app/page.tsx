@@ -24,6 +24,11 @@ export default function Home() {
               </a>
               <div className="hero-visual hero__stage" data-enter-media>
                 <div className="preview-stage">
+                  <div className="scene-depth" aria-hidden="true">
+                    <i />
+                    <i />
+                    <i />
+                  </div>
                   <SchedulerPreview />
                 </div>
               </div>

@@ -153,7 +153,7 @@ export default function LivePulsePage() {
   if (!pulse) {
     return (
       <div className="space-y-6">
-        <div className="h-8 w-56 rounded-md bg-[#ffffff] animate-pulse" />
+        <div className="h-8 w-56 rounded-md bg-[var(--ui-paper)] animate-pulse" />
         <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
           {[0, 1, 2, 3].map((i) => (
             <div key={i} className="studio-card h-28 animate-pulse" />
@@ -180,11 +180,11 @@ export default function LivePulsePage() {
     <div className="space-y-6">
       <header className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex flex-wrap items-center gap-3">
-          <h1 className="text-2xl font-semibold tracking-tight text-[#172033]">
+          <h1 className="text-2xl font-semibold tracking-tight text-[var(--ui-ink)]">
             Dashboard
           </h1>
-          <span className="inline-flex items-center gap-1.5 text-xs font-mono-num px-2.5 py-1 rounded-full bg-[#ffffff] border border-[#dce1eb] text-[#465570]">
-            <span className="w-1.5 h-1.5 rounded-full bg-[#087051]" />
+          <span className="inline-flex items-center gap-1.5 text-xs font-mono-num px-2.5 py-1 rounded-full bg-[var(--ui-paper)] border border-[var(--ui-border)] text-[var(--ui-muted)]">
+            <span className="w-1.5 h-1.5 rounded-full bg-[var(--ui-good)]" />
             Sync in {countdown}s
           </span>
         </div>
@@ -193,7 +193,7 @@ export default function LivePulsePage() {
           <select
             value={accountId}
             onChange={(e) => setAccountId(e.target.value)}
-            className="bg-[#ffffff] border border-[#dce1eb] hover:border-[#909eb5] rounded-md px-3 py-2 text-xs text-[#172033] transition-colors"
+            className="bg-[var(--ui-paper)] border border-[var(--ui-border)] hover:border-[var(--ui-outline)] rounded-md px-3 py-2 text-xs text-[var(--ui-ink)] transition-colors"
           >
             <option value="all">
               All accounts ({pulse.activeAccounts.length})
@@ -228,7 +228,7 @@ export default function LivePulsePage() {
             pulse.youtubeSyncError.includes("#10")) && (
             <Link
               href="/accounts"
-              className="shrink-0 text-xs font-medium text-[#172033] underline underline-offset-4 hover:text-amber-800"
+              className="shrink-0 text-xs font-medium text-[var(--ui-ink)] underline underline-offset-4 hover:text-amber-800"
             >
               Reconnect on Accounts
             </Link>
@@ -243,17 +243,19 @@ export default function LivePulsePage() {
       <section className="view-strip" aria-label="View totals by platform">
         <div className="view-total">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs text-[#465570]">Tracked views</span>
+            <span className="text-xs text-[var(--ui-muted)]">
+              Tracked views
+            </span>
             {lt?.enabled && (
-              <span className="text-[11px] px-2 py-0.5 rounded-full bg-[#ffffff] border border-[#dce1eb] text-[#465570] font-mono-num">
+              <span className="text-[11px] px-2 py-0.5 rounded-full bg-[var(--ui-paper)] border border-[var(--ui-border)] text-[var(--ui-muted)] font-mono-num">
                 {lt.snapshotCount} snaps
               </span>
             )}
           </div>
-          <div className="font-mono-num text-2xl md:text-3xl font-semibold mt-2 text-[#172033]">
+          <div className="font-mono-num text-2xl md:text-3xl font-semibold mt-2 text-[var(--ui-ink)]">
             {Math.floor(liveDisplayViews).toLocaleString("en-US")}
           </div>
-          <div className="text-xs text-[#087051] mt-1.5 inline-flex items-center gap-1.5 font-mono-num">
+          <div className="text-xs text-[var(--ui-good)] mt-1.5 inline-flex items-center gap-1.5 font-mono-num">
             <TrendingUp className="w-3.5 h-3.5 shrink-0" />
             {lt && lt.viewsPerMin > 0
               ? `+${lt.viewsPerMin}/min · ${fmtCompact(pulse.totalLiveViews48h)} (48h)`
@@ -284,12 +286,12 @@ export default function LivePulsePage() {
                   {stat.accounts}
                 </span>
               </div>
-              <div className="font-mono-num text-2xl font-semibold mt-2 text-[#172033]">
+              <div className="font-mono-num text-2xl font-semibold mt-2 text-[var(--ui-ink)]">
                 {fmtCompact(
                   showTotalPrimary ? (stat.totalViews ?? 0) : stat.views48h,
                 )}
               </div>
-              <div className="text-xs text-[#52637b] mt-1.5 font-mono-num">
+              <div className="text-xs text-[var(--ui-subtle)] mt-1.5 font-mono-num">
                 {showTotalPrimary
                   ? "recent media views"
                   : `48h · ${fmtCompact(stat.totalViews ?? 0)} lifetime`}
@@ -302,16 +304,18 @@ export default function LivePulsePage() {
       <section className="grid grid-cols-1 lg:grid-cols-3 gap-4">
         <div className="studio-card p-5 lg:col-span-2">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-            <h2 className="font-medium text-sm text-[#172033]">{chartTitle}</h2>
+            <h2 className="font-medium text-sm text-[var(--ui-ink)]">
+              {chartTitle}
+            </h2>
             <div className="flex items-center gap-2.5">
-              <div className="inline-flex rounded-full bg-[#f6f8fc] p-0.5 border border-[#dce1eb] text-xs">
+              <div className="inline-flex rounded-full bg-[var(--ui-bg)] p-0.5 border border-[var(--ui-border)] text-xs">
                 <button
                   type="button"
                   onClick={() => setChartMode("live60m")}
                   className={`px-3 py-1 rounded-full transition-colors ${
                     chartMode === "live60m"
-                      ? "bg-[#e7efff] text-[#172033] font-medium"
-                      : "text-[#465570] hover:text-[#172033]"
+                      ? "bg-[var(--ui-selected)] text-[var(--ui-ink)] font-medium"
+                      : "text-[var(--ui-muted)] hover:text-[var(--ui-ink)]"
                   }`}
                 >
                   Live 60m
@@ -321,33 +325,33 @@ export default function LivePulsePage() {
                   onClick={() => setChartMode("daily14d")}
                   className={`px-3 py-1 rounded-full transition-colors ${
                     chartMode === "daily14d"
-                      ? "bg-[#e7efff] text-[#172033] font-medium"
-                      : "text-[#465570] hover:text-[#172033]"
+                      ? "bg-[var(--ui-selected)] text-[var(--ui-ink)] font-medium"
+                      : "text-[var(--ui-muted)] hover:text-[var(--ui-ink)]"
                   }`}
                 >
                   14 days
                 </button>
               </div>
-              <span className="text-xs text-[#52637b] font-mono-num">
+              <span className="text-xs text-[var(--ui-subtle)] font-mono-num">
                 {new Date(pulse.syncedAt).toLocaleTimeString()}
               </span>
             </div>
           </div>
           {chartMode === "live60m" &&
           chartSeries.every((b) => b.total === 0) ? (
-            <div className="h-64 rounded-lg border border-[#dce1eb] bg-[#f6f8fc] flex flex-col items-center justify-center text-center px-6 gap-2.5">
-              <span className="inline-flex items-center gap-1.5 text-[11px] font-mono-num px-2.5 py-1 rounded-full bg-[#ffffff] border border-[#dce1eb] text-[#273451]">
+            <div className="h-64 rounded-lg border border-[var(--ui-border)] bg-[var(--ui-bg)] flex flex-col items-center justify-center text-center px-6 gap-2.5">
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-mono-num px-2.5 py-1 rounded-full bg-[var(--ui-paper)] border border-[var(--ui-border)] text-[var(--ui-strong)]">
                 <span className="w-1.5 h-1.5 rounded-full bg-[#f59e0b]" />
                 Collecting live ticks · {lt?.snapshotCount ?? 0} snaps
                 {lt?.lastSnapshotAt
                   ? ` · last ${new Date(lt.lastSnapshotAt).toLocaleTimeString()}`
                   : ""}
               </span>
-              <p className="text-xs text-[#465570] max-w-md">
+              <p className="text-xs text-[var(--ui-muted)] max-w-md">
                 No view delta recorded in the last 60 minutes yet. Keep this tab
                 open or ping{" "}
-                <code className="text-[#172033]">/api/cron/snapshot</code> every
-                5m for always-on velocity.
+                <code className="text-[var(--ui-ink)]">/api/cron/snapshot</code>{" "}
+                every 5m for always-on velocity.
               </p>
               <div className="flex items-center gap-2 mt-1">
                 <button
@@ -375,21 +379,21 @@ export default function LivePulsePage() {
                 <AreaChart data={chartSeries}>
                   <XAxis
                     dataKey="label"
-                    stroke="#52637b"
+                    stroke="var(--ui-subtle)"
                     fontSize={11}
                     tickLine={false}
-                    axisLine={{ stroke: "#dce1eb" }}
+                    axisLine={{ stroke: "var(--ui-border)" }}
                   />
                   <YAxis
-                    stroke="#52637b"
+                    stroke="var(--ui-subtle)"
                     fontSize={11}
                     tickLine={false}
                     axisLine={false}
                   />
                   <Tooltip
                     contentStyle={{
-                      background: "#e7efff",
-                      border: "1px solid #909eb5",
+                      background: "var(--ui-selected)",
+                      border: "1px solid var(--ui-outline)",
                       borderRadius: 8,
                       fontSize: 12,
                     }}
@@ -398,9 +402,9 @@ export default function LivePulsePage() {
                     type="monotone"
                     dataKey="youtube"
                     stackId="1"
-                    stroke="#172033"
+                    stroke="var(--ui-ink)"
                     strokeWidth={1.75}
-                    fill="#172033"
+                    fill="var(--ui-ink)"
                     fillOpacity={0.08}
                   />
                   <Area
@@ -428,11 +432,11 @@ export default function LivePulsePage() {
         </div>
 
         <div className="studio-card p-5">
-          <h2 className="font-medium text-sm text-[#172033] mb-4">
+          <h2 className="font-medium text-sm text-[var(--ui-ink)] mb-4">
             YouTube traffic (28 days)
           </h2>
           {pulse.liveSources.length === 0 ? (
-            <div className="h-52 flex items-center justify-center text-xs text-[#52637b] text-center px-4">
+            <div className="h-52 flex items-center justify-center text-xs text-[var(--ui-subtle)] text-center px-4">
               No traffic source data yet. Click Sync now after connecting a
               channel.
             </div>
@@ -441,17 +445,19 @@ export default function LivePulsePage() {
               {pulse.liveSources.slice(0, 8).map((src) => (
                 <div key={src.key}>
                   <div className="flex items-center justify-between text-xs mb-1">
-                    <span className="text-[#273451] truncate">{src.label}</span>
-                    <span className="font-mono-num text-[#465570]">
+                    <span className="text-[var(--ui-strong)] truncate">
+                      {src.label}
+                    </span>
+                    <span className="font-mono-num text-[var(--ui-muted)]">
                       {src.sharePct}%{" "}
-                      <span className="text-[#52637b]">
+                      <span className="text-[var(--ui-subtle)]">
                         ({fmtCompact(src.views)})
                       </span>
                     </span>
                   </div>
-                  <div className="h-1.5 rounded-full bg-[#e7efff] overflow-hidden">
+                  <div className="h-1.5 rounded-full bg-[var(--ui-selected)] overflow-hidden">
                     <div
-                      className="h-full rounded-full bg-[#172033]"
+                      className="h-full rounded-full bg-[var(--ui-ink)]"
                       style={{ width: `${Math.min(100, src.sharePct)}%` }}
                     />
                   </div>
@@ -464,22 +470,22 @@ export default function LivePulsePage() {
 
       <section className="studio-card p-5">
         <div className="flex items-center justify-between mb-4">
-          <h2 className="font-medium text-sm text-[#172033]">
+          <h2 className="font-medium text-sm text-[var(--ui-ink)]">
             Connected channels
           </h2>
           <Link
             href="/accounts"
-            className="text-xs text-[#465570] hover:text-[#172033] underline underline-offset-4 transition-colors"
+            className="text-xs text-[var(--ui-muted)] hover:text-[var(--ui-ink)] underline underline-offset-4 transition-colors"
           >
             Manage accounts
           </Link>
         </div>
         {pulse.activeAccounts.length === 0 ? (
-          <div className="rounded-lg border border-[#dce1eb] bg-[#e7efff] p-6 text-center space-y-2">
-            <div className="text-sm font-medium text-[#172033]">
+          <div className="rounded-lg border border-[var(--ui-border)] bg-[var(--ui-selected)] p-6 text-center space-y-2">
+            <div className="text-sm font-medium text-[var(--ui-ink)]">
               No connected channels yet
             </div>
-            <p className="text-xs text-[#465570]">
+            <p className="text-xs text-[var(--ui-muted)]">
               Connect YouTube, Instagram, or Facebook on Accounts to populate
               this dashboard.
             </p>
@@ -495,7 +501,7 @@ export default function LivePulsePage() {
             {pulse.activeAccounts.map((acc) => (
               <div
                 key={acc.id}
-                className="rounded-lg border border-[#dce1eb] bg-[#e7efff] p-4 space-y-3"
+                className="rounded-lg border border-[var(--ui-border)] bg-[var(--ui-selected)] p-4 space-y-3"
               >
                 <div className="flex items-center justify-between">
                   <span
@@ -507,37 +513,38 @@ export default function LivePulsePage() {
                   >
                     {PLATFORM_META[acc.platform].label}
                   </span>
-                  <span className="text-[11px] text-[#52637b]">
+                  <span className="text-[11px] text-[var(--ui-subtle)]">
                     {acc.status}
                   </span>
                 </div>
                 <div className="flex items-center gap-2.5">
                   {acc.avatarUrl ? (
                     <StudioImage
-                      width={32} height={32}
+                      width={32}
+                      height={32}
                       src={acc.avatarUrl}
                       alt={acc.displayName}
-                      className="h-8 w-8 rounded-full object-cover border border-[#dce1eb] shrink-0"
+                      className="h-8 w-8 rounded-full object-cover border border-[var(--ui-border)] shrink-0"
                     />
                   ) : (
-                    <div className="h-8 w-8 rounded-full bg-[#ffffff] border border-[#909eb5] flex items-center justify-center font-medium text-xs text-[#273451] shrink-0">
+                    <div className="h-8 w-8 rounded-full bg-[var(--ui-paper)] border border-[var(--ui-outline)] flex items-center justify-center font-medium text-xs text-[var(--ui-strong)] shrink-0">
                       {acc.displayName.slice(0, 2).toUpperCase()}
                     </div>
                   )}
                   <div className="min-w-0">
-                    <div className="font-medium text-sm text-[#172033] truncate">
+                    <div className="font-medium text-sm text-[var(--ui-ink)] truncate">
                       {acc.displayName}
                     </div>
-                    <div className="text-xs text-[#465570] truncate">
+                    <div className="text-xs text-[var(--ui-muted)] truncate">
                       {acc.handle}
                     </div>
                   </div>
                 </div>
-                <div className="pt-2.5 border-t border-[#dce1eb] flex justify-between text-xs font-mono-num">
-                  <span className="text-[#273451]">
+                <div className="pt-2.5 border-t border-[var(--ui-border)] flex justify-between text-xs font-mono-num">
+                  <span className="text-[var(--ui-strong)]">
                     {fmtCompact(acc.followers)}
                   </span>
-                  <span className="text-[#087051]">
+                  <span className="text-[var(--ui-good)]">
                     {acc.platform === "instagram" &&
                     acc.viewsLast48h === 0 &&
                     (acc.totalViews ?? 0) > 0

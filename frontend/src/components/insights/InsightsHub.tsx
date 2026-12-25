@@ -44,7 +44,7 @@ function Breakdown({ title, data }: { title: string; data?: Segment[] }) {
               <b>{s.pct}%</b>
             </div>
             <progress
-              className="w-full accent-[#087051]"
+              className="w-full accent-[var(--ui-good)]"
               max="100"
               value={s.pct}
             />
@@ -258,7 +258,10 @@ export function InsightsHub({ activeTab }: { activeTab: InsightsTabKey }) {
                   )}
                 </div>
                 {yt && !!report.dailySeries?.length && (
-                  <TimeSeriesChart data={report.dailySeries} color="#087051" />
+                  <TimeSeriesChart
+                    data={report.dailySeries}
+                    color="var(--ui-good)"
+                  />
                 )}
                 <small>
                   {yt
@@ -367,7 +370,7 @@ export function InsightsHub({ activeTab }: { activeTab: InsightsTabKey }) {
                           <>
                             <TimeSeriesChart
                               data={details.dailySeries}
-                              color="#1a4be0"
+                              color="var(--ui-accent)"
                             />
                             <Breakdown
                               title="Video traffic"

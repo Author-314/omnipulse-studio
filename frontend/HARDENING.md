@@ -5,7 +5,7 @@ Run `npm ci`, `node --test tests/*.cjs` and `npm run build` from frontend. Use a
 ## Deploy in order
 
 1. Run database/scale.sql after database/queue.sql. The new RPCs and tables are server-only. Apply the migration before deploying the frontend that calls them. Existing versions can continue using the original queue schema. The migration adds indexes to existing tables, so plan a suitable maintenance window if those tables grow large.
-2. Keep Google, Meta, Supabase service-role and session secrets in server environment variables. Use independent values for staging and production. Set `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` from an Upstash Redis database in the app region. Separate production and preview Redis instances.
+2. Keep Google, Meta, Supabase service-role and session secrets in server environment variables. Use independent values for staging and production. Set `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` from an Upstash Redis database in the app region. Vercel Marketplace connections that set KV_REST_API_URL and KV_REST_API_TOKEN also work. Separate production and preview Redis instances.
 3. Confirm the existing authenticated `POST /api/cron/publish` runs every minute. “Publish now” enqueues work due immediately. Postgres claims jobs with row locks, so multiple worker calls can run without claiming the same row. Increase worker capacity only after testing Instagram and YouTube limits. Check the uncertain queue for ambiguous platform outcomes before replaying.
 4. In Supabase Cron, schedule the following maintenance SQL hourly. Keep the seven-day idempotency window consistent with any client that may retry a request.
 
@@ -27,7 +27,7 @@ delete from public.channel_snapshots where captured_at < now() - interval '50 ho
 
 Next registers OpenTelemetry and emits a request span and duration histogram with a route group, HTTP method and status. Outbound fetch tracing is disabled to keep provider query tokens out of spans. JSON request logs include ID, route group, status and elapsed_ms without request bodies or credentials. For ongoing p95, configure a Vercel Observability p95 query grouped by Function Route, or use the tracing backend histogram with a five-minute window and a minimum sample count. For exported newline-delimited runtime logs, run `node ops/p95.mjs < request-logs.jsonl` from frontend. Set thresholds from the initial baseline and track worker and interactive routes separately.
 
-Vercel returned 402 for the live p95 query on the current plan. The optional GitHub job `STUDIO_LATENCY_MONITOR=true` samples production /api/health every 15 minutes and marks the check failed if it breaches `STUDIO_LATENCY_BUDGET_MS` (default 2000) or returns an error. This is a synthetic probe, separate from application-wide request percentiles.
+Vercel returned 402 for the live p95 query on the current plan. The optional GitHub job `STUDIO_LATENCY_MONITOR=true` samples production /api/health hourly and marks the check failed if it breaches `STUDIO_LATENCY_BUDGET_MS` (default 2000) or returns an error. This is a synthetic probe, separate from application-wide request percentiles.
 
 ## Automated backups and rollbacks
 
