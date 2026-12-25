@@ -22,17 +22,17 @@ export default function Home() {
               <a className="action btn btn--primary" href="/api/auth/google">
                 Sign in with Google <ArrowUpRight size={17} aria-hidden />
               </a>
-            </div>
-            <div className="hero-visual hero__stage" data-enter-media>
-              <div className="preview-stage">
-                <SchedulerPreview />
+              <div className="hero-visual hero__stage" data-enter-media>
+                <div className="preview-stage">
+                  <SchedulerPreview />
+                </div>
               </div>
             </div>
           </div>
         </section>
         <section className="publishing-details">
           <div className="wrap">
-            <h2>From upload to receipt</h2>
+            <h2>Publishing limits and timing</h2>
             <div className="delivery-facts" data-moment="counter-rolls">
               <div>
                 <p className="t-stat">50 MB</p>
@@ -50,14 +50,14 @@ export default function Home() {
             <Link className="secondary btn btn--secondary" href="/how-to">
               Read the setup guide <ArrowUpRight size={16} aria-hidden />
             </Link>
+            <footer className="public-footer">
+              <strong>OmniPulse Studio</strong>
+              <Link href="/privacy">Privacy policy</Link>
+              <Link href="/help">Help desk</Link>
+            </footer>
           </div>
         </section>
       </main>
-      <footer className="public-footer">
-        <strong>OmniPulse Studio</strong>
-        <Link href="/privacy">Privacy policy</Link>
-        <Link href="/help">Help desk</Link>
-      </footer>
       <Script
         src="/studio-assets/moments/moments.js"
         type="module"

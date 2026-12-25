@@ -60,10 +60,10 @@ export function StudioShell({ children }: { children: React.ReactNode }) {
   if (path === "/")
     return (
       <>
-        <a className="skip" href="#main-content">
-          Skip to content
-        </a>
         <header className="nav wrap public-header">
+          <a className="skip" href="#main-content">
+            Skip to content
+          </a>
           {logo}
           <button
             className="toggle public-menu-toggle"
